@@ -143,7 +143,7 @@ const navGroups: NavGroup[] = [
         label: 'Administrasi Sekolah',
         items: [
             {
-                title: 'PPDB / Pendaftaran',
+                title: 'Pendaftaran',
                 href: '/administrasi/ppdb',
                 icon: UserPlus,
                 badge: 'Baru',
