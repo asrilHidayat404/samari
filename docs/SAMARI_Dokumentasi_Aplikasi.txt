@@ -1,0 +1,178 @@
+================================================================================
+DOKUMENTASI RESMI APLIKASI SAMARI
+Sistem Administrasi & Manajemen Madrasah Terpadu (Yayasan Raudhatul Ihsan)
+================================================================================
+
+1. DESKRIPSI UMUM APLIKASI
+--------------------------------------------------------------------------------
+SAMARI adalah aplikasi web manajemen madrasah multi-unit (seperti MI, MTs, MA)
+berbasis Laravel 13, Inertia.js, React 19, dan TypeScript. Aplikasi ini dirancang
+untuk mengelola data master lembaga, SDM (guru, staff/tendik), murid dan wali,
+tahun ajaran, penerimaan murid baru (PPDB) online & internal, portal murid,
+serta kontrol akses berbasis role (RBAC) yang ketat per unit madrasah maupun
+per kelas ampu.
+
+2. REQUIREMENT PENGGUNAAN & KEBUTUHAN SISTEM
+--------------------------------------------------------------------------------
+A. Kebutuhan Server / Lingkungan Pengembangan
+   - PHP               : ^8.3 (ekstensi pdo_mysql/pdo_sqlite, mbstring, openssl,
+                         xml, zip, json, ctype, fileinfo)
+   - Framework Backend : Laravel ^13.17, Inertia Laravel ^3.0, Laravel Fortify
+                         ^1.37.2, Laravel Wayfinder ^0.1.14, Laravel Passkeys
+   - Database          : MySQL / MariaDB (produksi/lokal) atau SQLite (pengujian)
+   - Runtime Frontend  : Node.js + npm, Vite Plus (vp), React ^19.2.0,
+                         TypeScript ^5.7.2, Tailwind CSS ^4.0.0
+   - Package Manager   : Composer & npm
+
+B. Kebutuhan Pengguna / Klien
+   - Perangkat         : PC, Laptop, Tablet, atau Smartphone dengan layar
+                         responsif.
+   - Browser           : Google Chrome, Microsoft Edge, Mozilla Firefox, atau
+                         Safari versi terbaru dengan JavaScript aktif.
+   - Keamanan Tambahan : Dukungan WebAuthn pada browser/perangkat apabila
+                         pengguna mengaktifkan login Passkey atau 2FA.
+   - Akun Pengguna     : Pengguna internal wajib memiliki akun aktif yang
+                         dikelola oleh Superadmin Yayasan. Pengunjung publik
+                         dapat mengakses Portal PPDB (/ppdb) tanpa login.
+
+C. Langkah Instalasi & Menjalankan Lokal
+   1. Jalankan: composer run setup
+      (menginstal dependensi PHP & JS, menyalin .env, generate APP_KEY,
+      menjalankan migrasi database, dan build asset frontend)
+   2. Atur koneksi database pada file .env (mis. DB_CONNECTION=mysql, DB_DATABASE).
+   3. Jalankan migrasi jika diperlukan: php artisan migrate
+   4. Jalankan server pengembangan: composer run dev
+      (menjalankan Laravel server di port 3000, queue listener, dan Vite dev)
+
+3. STRUKTUR ROLE & HAK AKSES (RBAC)
+--------------------------------------------------------------------------------
+Aplikasi memiliki 6 role utama (App\Enums\UserRole):
+
+1) Superadmin Yayasan (superadmin)
+   - Cakupan: Lintas semua unit madrasah.
+   - Hak Akses: Seluruh fitur sistem, termasuk Manajemen User & Role, fitur
+     Login As (Impersonation), Tahun Ajaran, pembukaan/penutupan Periode PPDB
+     terpusat, dan seluruh modul Master serta Administrasi.
+
+2) Kepala Madrasah (headmaster)
+   - Cakupan: Terbatas pada unit madrasahnya sendiri (school_id).
+   - Dapat ditetapkan otomatis melalui penunjukan Kepala Madrasah pada data
+     unit madrasah.
+   - Hak Akses: Profil madrasah miliknya, Kelas & Wali Kelas, Guru (CRUD &
+     import), Murid (CRUD & import), dan Mata Pelajaran. Jika merangkap sebagai
+     wali kelas, otomatis mendapat akses Jadwal dan Presensi kelas ampuannya.
+
+3) Guru / Pendidik (teacher)
+   - Cakupan: Terbatas pada kelas dan murid yang diampu (wali kelas).
+   - Hak Akses: Melihat kelas & murid ampuannya, mengelola Mata Pelajaran,
+     Jadwal Pelajaran, dan Presensi. Tidak memiliki akses administrasi tambah
+     atau import murid.
+
+4) Staff / Tendik (staff)
+   - Cakupan: Terbatas pada unit madrasahnya sendiri (school_id).
+   - Hak Akses: Mengelola data Murid, Wali Murid, Administrasi PPDB (verifikasi
+     berkas, status lunas, promosi murid), Persuratan, Keuangan, melihat
+     Presensi, serta mengelola Ruangan.
+
+5) Murid (student)
+   - Cakupan: Data pribadi dan kelasnya sendiri.
+   - Hak Akses: Dashboard, Portal Murid (/portal/profil dan
+     /portal/kelas-madrasah), serta melihat Jadwal Pelajaran (/akademik/jadwal).
+
+6) Wali Murid (student_parent)
+   - Cakupan: Akses baca informasi dasar.
+   - Hak Akses: Dashboard dan melihat Jadwal Pelajaran (/akademik/jadwal).
+
+4. PANDUAN PENGGUNAAN SELURUH FITUR
+--------------------------------------------------------------------------------
+
+4.1 Autentikasi, Profil & Keamanan Akun
+- Login (/login): Masuk menggunakan email dan password, atau Passkey jika
+  sudah didaftarkan.
+- Pengaturan Profil (/settings/profile): Mengubah nama, email, atau menghapus
+  akun pribadi.
+- Keamanan (/settings/security): Mengubah password, mengaktifkan Two-Factor
+  Authentication (2FA) via aplikasi autentikator, dan mendaftarkan Passkey.
+- Tampilan (/settings/appearance): Memilih tema Light, Dark, atau System.
+
+4.2 Navigasi Aplikasi & Dashboard (/dashboard)
+- Menu utama tersedia pada Sidebar dan Dropdown Menu di Navbar atas sesuai hak
+  akses role pengguna.
+- Dashboard menampilkan ringkasan statistik unit/yayasan sesuai cakupan role.
+
+4.3 Manajemen User, Role & Login As (/master/users) - Khusus Superadmin
+- Tambah & Ubah Akun: Menentukan nama, email, password, role (Superadmin,
+  Kepala Madrasah, Guru, Staff / Tendik, Murid, Wali Murid), unit madrasah,
+  serta tautan opsional ke profil Guru, Murid, Staff, atau Wali Murid.
+- Login As (Impersonation): Superadmin dapat menekan tombol Login As pada
+  navbar/daftar user untuk masuk sementara sebagai user lain guna mengecek
+  tampilan/izinnya, lalu kembali ke akun Superadmin lewat banner impersonasi.
+
+4.4 Master Data Lembaga & SDM
+- Madrasah / Unit (/master/madrasah): Tambah, ubah, hapus unit madrasah dan
+  tetapkan Kepala Madrasah.
+- Kelas & Wali Kelas (/master/kelas): Kelola rombel/kelas per madrasah dan
+  tetapkan guru sebagai wali kelas.
+- Guru / Pendidik (/master/guru): Kelola biodata guru, import massal via
+  CSV/Excel, cek status import, dan unduh laporan baris error jika gagal.
+- Staff / Tendik (/master/staff): Kelola data tenaga kependidikan beserta
+  fitur import massal.
+- Murid (/master/murid): Kelola biodata murid (otomatis terfilter per unit/
+  kelas sesuai role) beserta fitur import massal.
+- Wali Murid (/master/wali-murid): Kelola data orang tua/wali beserta relasi
+  ke data murid.
+
+4.5 Master Tahun Ajaran (/master/tahun-ajaran)
+- Kelola kode, tahun ajaran (mis. 2026/2027), semester (Ganjil/Genap), rentang
+  tanggal, kurikulum, dan status (Akan Datang, Aktif, Selesai).
+- Gunakan aksi "Aktifkan Tahun Ajaran" untuk menetapkan satu tahun ajaran aktif
+  sebagai induk periode PPDB.
+
+4.6 Fitur Registrasi / PPDB (/administrasi/ppdb dan Portal Publik /ppdb)
+Alur penggunaan lengkap dari periode hingga menjadi murid aktif:
+Langkah 1 - Pengaturan Periode PPDB (Superadmin):
+   - Buka menu Administrasi -> PPDB -> Tab "Periode & Gelombang".
+   - Buat periode baru dengan memilih Tahun Ajaran induk, kode gelombang,
+     nama gelombang, tanggal buka-tutup, kuota, daftar jalur (Zonasi, Prestasi,
+     Afirmasi, Pindahan), serta daftar syarat berkas (KK, Akta, Ijazah/SKL,
+     Pas Foto).
+   - Ubah status periode menjadi "Dibuka" agar muncul di Portal Publik.
+Langkah 2 - Pendaftaran Calon Murid (Publik / Staff):
+   - Jalur Publik (/ppdb, dapat diakses dari tombol "PPDB Online" di halaman
+     utama tanpa login): Calon murid/wali memilih gelombang aktif & unit
+     madrasah tujuan, mengisi biodata, lalu mendapatkan Nomor Pendaftaran
+     otomatis (mis. PPDB-2026-0001).
+   - Cek Status Publik (/ppdb tab "Cek Status Pendaftaran"): Calon murid/wali
+     memasukkan Nomor Pendaftaran dan No. HP Wali untuk memantau kelengkapan
+     berkas, status administrasi, dan hasil seleksi.
+   - Jalur Internal: Staff/Admin dapat langsung menginput pendaftar melalui
+     tombol "Tambah Pendaftar" di /administrasi/ppdb.
+Langkah 3 - Verifikasi Berkas & Administrasi (Staff / Kepala Madrasah / Superadmin):
+   - Buka Tab "Pendaftar & Administrasi" -> pilih aksi "Verifikasi Berkas & Lunas".
+   - Centang berkas yang sudah diserahkan pada checklist syarat berkas.
+   - Ubah Status Administrasi menjadi "Lunas" (atau "Belum Lunas"), tambahkan
+     catatan verifikasi bila perlu, dan tetapkan Status Seleksi ("Menunggu
+     Verifikasi", "Terverifikasi", "Diterima", "Cadangan", atau "Ditolak").
+Langkah 4 - Konversi 1-Klik ke Master Murid:
+   - Untuk pendaftar berstatus Seleksi "Diterima" dan Administrasi "Lunas",
+     pilih aksi "Promosikan ke Master Murid".
+   - Pilih kelas awal (opsional) dan NIS khusus (atau kosongkan untuk auto-
+     generate). Sistem otomatis membuat record Student dan StudentParent serta
+     menandainya sudah terkonversi agar tidak terjadi duplikasi.
+
+4.7 Portal Murid (/portal/profil, /portal/kelas-madrasah)
+- Khusus role Murid: melihat biodata pribadi, informasi kelas, wali kelas, dan
+  unit madrasah tempat terdaftar.
+
+4.8 Modul Akademik & Administrasi Tambahan
+Catatan status implementasi modul:
+- Modul yang sudah terhubung penuh ke database: Autentikasi/Keamanan, Manajemen
+  User & Role, Login As, Master Madrasah, Kelas, Guru, Staff, Murid, Wali Murid,
+  Import CSV/XLSX, Tahun Ajaran, PPDB (Periode, Portal Publik, Administrasi,
+  Promosi Murid), dan Portal Murid.
+- Modul yang saat ini masih berupa antarmuka/data contoh (dummy UI) untuk
+  pengembangan tahap lanjutan: Mata Pelajaran (/master/mata-pelajaran), Ruangan
+  (/master/ruangan), Jadwal Pelajaran (/akademik/jadwal), Presensi
+  (/administrasi/presensi), Persuratan (/administrasi/persuratan), dan Keuangan
+  (/administrasi/keuangan).
+================================================================================
