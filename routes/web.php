@@ -131,6 +131,8 @@ Route::middleware(['auth'])->group(function () {
             ->name('import.status');
         Route::get('import/logs/{importLog}/errors', [MasterImportController::class, 'downloadErrors'])
             ->name('import.errors');
+        Route::get('import/logs/{importLog}/original', [MasterImportController::class, 'downloadOriginal'])
+            ->name('import.original');
 
         Route::get('tahun-ajaran', [AcademicYearController::class, 'index'])
             ->middleware('can:academic_years.manage')

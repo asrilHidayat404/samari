@@ -59,9 +59,46 @@ class MasterImportController extends Controller
         abort_unless(in_array($type, MasterImportService::allowedTypes(), true), 404);
         $this->authorizeImportType($request->user(), $type);
 
+        // When a `page` query param is present, return a paginated history page.
+        if ($request->has('page')) {
+            $page = (int) $request->query('page', 1);
+            $perPage = (int) $request->query('per_page', 10);
+
+            return response()->json(
+                $this->importService->paginatedLogs(
+                    $type,
+                    max(1, $perPage),
+                    $page,
+                    $request->user(),
+                    (string) $request->query('search', ''),
+                    (string) $request->query('sort', 'created_at'),
+                    (string) $request->query('direction', 'desc'),
+                ),
+            );
+        }
+
         return response()->json([
             'logs' => $this->importService->recentLogs($type, $request->user()),
         ]);
+    }
+
+    public function downloadOriginal(Request $request, ImportLog $importLog): StreamedResponse
+    {
+        /** @var User|null $user */
+        $user = $request->user();
+        abort_if($user === null, 403);
+        $this->authorizeImportType($user, $importLog->type);
+
+        if ($this->auth->effectiveRole($user) !== UserRole::SUPERADMIN) {
+            abort_unless($importLog->user_id === $user->id, 403);
+        }
+
+        abort_if(
+            ! Storage::disk('local')->exists($importLog->file_path),
+            404,
+        );
+
+        return Storage::disk('local')->download($importLog->file_path, $importLog->file_name);
     }
 
     public function downloadErrors(Request $request, ImportLog $importLog): StreamedResponse

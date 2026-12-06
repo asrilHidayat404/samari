@@ -262,27 +262,115 @@ class MasterImportService
             ->latest('id')
             ->limit(10)
             ->get()
-            ->map(fn (ImportLog $log): array => [
-                'id' => $log->id,
-                'type' => $log->type,
-                'file_name' => $log->file_name,
-                'status' => $log->status,
-                'total_rows' => $log->total_rows,
-                'success_rows' => $log->success_rows,
-                'failed_rows' => $log->failed_rows,
-                'error_file_url' => $log->error_file_path !== null
-                    ? route('master.import.errors', ['importLog' => $log->id])
-                    : null,
-                'error_file_name' => $log->error_file_path !== null
-                    ? $this->buildErrorDownloadFilename($log->file_name, $log->error_file_path)
-                    : null,
-                'created_at' => $log->created_at?->format('d/m/Y H:i') ?? '-',
-                'finished_at' => $log->finished_at?->format('d/m/Y H:i'),
-            ])
+            ->map(fn (ImportLog $log): array => $this->mapLog($log))
             ->values()
             ->all();
     }
 
+    /**
+     * @return array{
+     *     data: array<int, array<string, mixed>>,
+     *     pagination: array{current_page: int, last_page: int, per_page: int, total: int},
+     * }
+     */
+    public function paginatedLogs(
+        string $type,
+        int $perPage,
+        int $page,
+        ?User $user = null,
+        string $search = '',
+        string $sort = 'created_at',
+        string $direction = 'desc',
+    ): array {
+        $restrictToUser = $user !== null && $this->auth->effectiveRole($user) !== UserRole::SUPERADMIN;
+
+        $sortable = ['file_name', 'status', 'total_rows', 'success_rows', 'failed_rows', 'created_at'];
+        $sort = in_array($sort, $sortable, true) ? $sort : 'created_at';
+        $direction = strtolower($direction) === 'asc' ? 'asc' : 'desc';
+        $search = trim($search);
+
+        $paginator = ImportLog::query()
+            ->where('type', $type)
+            ->when($restrictToUser, fn ($q) => $q->where('user_id', $user->id))
+            ->when($search !== '', fn ($q) => $q->where('file_name', 'like', '%'.$search.'%'))
+            ->orderBy($sort, $direction)
+            ->orderByDesc('id')
+            ->paginate($perPage, ['*'], 'page', max(1, $page));
+
+        return [
+            'data' => collect($paginator->items())
+                ->map(fn (ImportLog $log): array => $this->mapLog($log))
+                ->values()
+                ->all(),
+            'pagination' => [
+                'current_page' => $paginator->currentPage(),
+                'last_page' => $paginator->lastPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+            ],
+        ];
+    }
+
+    /**
+     * @return array{
+     *     id: int,
+     *     type: string,
+     *     file_name: string,
+     *     status: string,
+     *     total_rows: int,
+     *     success_rows: int,
+     *     failed_rows: int,
+     *     error_file_url: string|null,
+     *     error_file_name: string|null,
+     *     original_file_url: string|null,
+     *     original_file_name: string|null,
+     *     created_at: string,
+     *     finished_at: string|null,
+     * }
+     */
+    private function mapLog(ImportLog $log): array
+    {
+        $originalExists = $log->file_path !== null && Storage::disk('local')->exists($log->file_path);
+
+        return [
+            'id' => $log->id,
+            'type' => $log->type,
+            'file_name' => $log->file_name,
+            'status' => $log->status,
+            'total_rows' => $log->total_rows,
+            'success_rows' => $log->success_rows,
+            'failed_rows' => $log->failed_rows,
+            'error_file_url' => $log->error_file_path !== null
+                ? route('master.import.errors', ['importLog' => $log->id])
+                : null,
+            'error_file_name' => $log->error_file_path !== null
+                ? $this->buildErrorDownloadFilename($log->file_name, $log->error_file_path)
+                : null,
+            'original_file_url' => $originalExists
+                ? route('master.import.original', ['importLog' => $log->id])
+                : null,
+            'original_file_name' => $originalExists ? $log->file_name : null,
+            'created_at' => $log->created_at?->format('d/m/Y H:i') ?? '-',
+            'finished_at' => $log->finished_at?->format('d/m/Y H:i'),
+        ];
+    }
+
+    /**
+     * @return array{
+     *     id: int,
+     *     type: string,
+     *     file_name: string,
+     *     status: string,
+     *     total_rows: int,
+     *     success_rows: int,
+     *     failed_rows: int,
+     *     error_file_url: string|null,
+     *     error_file_name: string|null,
+     *     created_at: string,
+     *     finished_at: string|null,
+     * }
+     */
+    
     public function buildErrorDownloadFilename(string $originalFilename, string $storedErrorPath): string
     {
         $baseName = pathinfo($originalFilename, PATHINFO_FILENAME);
@@ -346,6 +434,16 @@ class MasterImportService
             /** @var list<list<string>> $failedExportRows */
             $failedExportRows = [];
 
+            // Persist total up-front so the UI can render live progress while the job runs.
+            $importLog->update([
+                'total_rows' => $totalRows,
+                'success_rows' => 0,
+                'failed_rows' => 0,
+            ]);
+
+            $processedRows = 0;
+            $progressFlushEvery = 20;
+
             foreach ($parsed['rows'] as $rowEntry) {
                 $rowNumber = $rowEntry['line'];
                 $rowData = $rowEntry['data'];
@@ -375,6 +473,14 @@ class MasterImportService
                     $failedRow[] = $e->getMessage();
                     $failedExportRows[] = $failedRow;
                 }
+
+                $processedRows++;
+                if ($processedRows % $progressFlushEvery === 0) {
+                    $importLog->update([
+                        'success_rows' => $successRows,
+                        'failed_rows' => $failedRows,
+                    ]);
+                }
             }
 
             $finalStatus = match (true) {
@@ -402,7 +508,7 @@ class MasterImportService
                 'finished_at' => now(),
             ]);
         } finally {
-            Storage::disk('local')->delete($importLog->file_path);
+            // Keep the original uploaded file so it can be downloaded from the import history.
         }
     }
 

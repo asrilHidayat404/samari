@@ -6,7 +6,6 @@ use App\Models\ImportLog;
 use App\Services\MasterImportService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Facades\Storage;
 use Throwable;
 
 class ProcessMasterImportJob implements ShouldQueue
@@ -35,8 +34,6 @@ class ProcessMasterImportJob implements ShouldQueue
         if ($importLog === null) {
             return;
         }
-
-        Storage::disk('local')->delete($importLog->file_path);
 
         $importLog->update([
             'status' => 'failed',

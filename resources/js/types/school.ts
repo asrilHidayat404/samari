@@ -167,6 +167,8 @@ export type ImportLogItem = {
     failed_rows: number;
     error_file_url: string | null;
     error_file_name: string | null;
+    original_file_url: string | null;
+    original_file_name: string | null;
     created_at: string;
     finished_at: string | null;
 };
