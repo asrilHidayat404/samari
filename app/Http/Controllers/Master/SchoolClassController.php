@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Master;
 
 use App\Enums\UserRole;
+use App\Http\Controllers\Concerns\PaginatesIndexTable;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Master\AssignHomeroomTeacherRequest;
 use App\Http\Requests\Master\SchoolClassRequest;
@@ -18,6 +19,8 @@ use Inertia\Response;
 
 class SchoolClassController extends Controller
 {
+    use PaginatesIndexTable;
+
     public function __construct(private readonly AuthorizationService $auth) {}
 
     public function index(Request $request): Response
@@ -30,7 +33,12 @@ class SchoolClassController extends Controller
         $scopedSchoolId = $this->auth->resolvedSchoolId($user);
         $assignedClassIds = $this->auth->assignedClassIds($user);
 
-        $classes = SchoolClass::query()
+        $search = $this->tableSearch($request);
+        $schoolIdFilter = $request->integer('school_id');
+        $sort = (string) $request->query('sort', '');
+        $direction = $this->tableDirection($request);
+
+        $paginator = SchoolClass::query()
             ->when(
                 in_array($role, [UserRole::HEADMASTER, UserRole::STAFF], true) && $scopedSchoolId !== null,
                 fn ($q) => $q->where('school_id', $scopedSchoolId),
@@ -41,32 +49,44 @@ class SchoolClassController extends Controller
                     ? $q->whereRaw('1 = 0')
                     : $q->whereIn('id', $assignedClassIds),
             )
+            ->when($schoolIdFilter > 0, fn ($q) => $q->where('school_id', $schoolIdFilter))
+            ->when($search !== '', fn ($q) => $q->where(function ($w) use ($search): void {
+                $w->where('code', 'like', "%{$search}%")
+                    ->orWhere('name', 'like', "%{$search}%")
+                    ->orWhere('academic_year', 'like', "%{$search}%")
+                    ->orWhereHas('school', fn ($s) => $s->where('name', 'like', "%{$search}%"))
+                    ->orWhereHas('homeroomTeacher', fn ($t) => $t->where('name', 'like', "%{$search}%"));
+            }))
+            ->when(in_array($sort, ['code', 'name'], true), fn ($q) => $q->orderBy($sort, $direction), fn ($q) => $q->latest('id'))
             ->with(['school:id,name,level', 'homeroomTeacher:id,name'])
             ->withCount('students')
-            ->latest('id')
-            ->get()
-            ->map(fn (SchoolClass $item): array => [
-                'id' => $item->id,
-                'school_id' => $item->school_id,
-                'school_name' => $item->school->name ?? '-',
-                'school_level' => $item->school->level ?? '-',
-                'teacher_id' => $item->teacher_id,
-                'teacher_name' => $item->homeroomTeacher?->name,
-                'code' => $item->code,
-                'name' => $item->name,
-                'grade_level' => $item->grade_level,
-                'academic_year' => $item->academic_year,
-                'capacity' => $item->capacity,
-                'students_count' => (int) ($item->students_count ?? 0),
-            ]);
+            ->paginate($this->tablePerPage($request));
+
+        $classes = $paginator->through(fn (SchoolClass $item): array => [
+            'id' => $item->id,
+            'school_id' => $item->school_id,
+            'school_name' => $item->school->name ?? '-',
+            'school_level' => $item->school->level ?? '-',
+            'teacher_id' => $item->teacher_id,
+            'teacher_name' => $item->homeroomTeacher?->name,
+            'code' => $item->code,
+            'name' => $item->name,
+            'grade_level' => $item->grade_level,
+            'academic_year' => $item->academic_year,
+            'capacity' => $item->capacity,
+            'students_count' => (int) ($item->students_count ?? 0),
+        ])->items();
 
         $schools = School::query()
             ->when($scopedSchoolId !== null, fn ($q) => $q->where('id', $scopedSchoolId))
             ->orderBy('name')
+            ->limit(250)
             ->get(['id', 'name', 'level']);
 
         return Inertia::render('master/classes', [
             'classes' => $classes,
+            'pagination' => $this->tablePagination($paginator),
+            'tableState' => $this->tableState($request, ['school_id']),
             'schools' => $schools,
         ]);
     }

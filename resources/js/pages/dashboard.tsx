@@ -36,6 +36,7 @@ import {
     CardHeader,
     CardTitle,
 } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
     Table,
     TableBody,
@@ -60,9 +61,9 @@ type RecentStudent = {
 
 type Props = {
     stats: DashboardStats;
-    schools: SchoolSummary[];
-    recentStudents: RecentStudent[];
-    matrix: DashboardMatrixData;
+    schools?: SchoolSummary[];
+    recentStudents?: RecentStudent[];
+    matrix?: DashboardMatrixData;
     studentOverview?: StudentDashboardOverview | null;
 };
 
@@ -219,7 +220,7 @@ export default function Dashboard({
                             <p className="text-xs text-muted-foreground">
                                 {mode === 'informatif'
                                     ? 'Menampilkan ringkasan kartu, tabel unit, dan akses cepat modul.'
-                                    : 'Menampilkan grafik donat, diagram batang, tren, & rasio metrik (Real DB + Dummy modul lanjutan).'}
+                                    : 'Menampilkan grafik donat, diagram batang, tren, & rasio metrik dari data aktual database.'}
                             </p>
                         </div>
                     )}
@@ -373,51 +374,61 @@ export default function Dashboard({
                                             </TableRow>
                                         </TableHeader>
                                         <TableBody>
-                                            {schools.map((school) => (
-                                                <TableRow key={school.id}>
-                                                    <TableCell className="font-medium">
-                                                        {school.name}
-                                                    </TableCell>
-                                                    <TableCell>
-                                                        <Badge
-                                                            variant="outline"
-                                                            className={schoolLevelBadgeClass(
-                                                                school.level,
-                                                            )}
+                                            {schools === undefined ? (
+                                                <SchoolsTableSkeleton />
+                                            ) : (
+                                                <>
+                                                    {schools.map((school) => (
+                                                        <TableRow
+                                                            key={school.id}
                                                         >
-                                                            {school.level}
-                                                        </Badge>
-                                                    </TableCell>
-                                                    <TableCell>
-                                                        <span className="font-medium text-teal-700 dark:text-teal-300">
-                                                            {
-                                                                school.classes_count
-                                                            }
-                                                        </span>
-                                                    </TableCell>
-                                                    <TableCell>
-                                                        <span className="font-medium text-violet-700 dark:text-violet-300">
-                                                            {
-                                                                school.teachers_count
-                                                            }
-                                                        </span>
-                                                    </TableCell>
-                                                    <TableCell>
-                                                        <span className="font-medium text-sky-700 dark:text-sky-300">
-                                                            {
-                                                                school.staff_members_count
-                                                            }
-                                                        </span>
-                                                    </TableCell>
-                                                    <TableCell>
-                                                        <span className="font-medium text-blue-700 dark:text-blue-300">
-                                                            {
-                                                                school.students_count
-                                                            }
-                                                        </span>
-                                                    </TableCell>
-                                                </TableRow>
-                                            ))}
+                                                            <TableCell className="font-medium">
+                                                                {school.name}
+                                                            </TableCell>
+                                                            <TableCell>
+                                                                <Badge
+                                                                    variant="outline"
+                                                                    className={schoolLevelBadgeClass(
+                                                                        school.level,
+                                                                    )}
+                                                                >
+                                                                    {
+                                                                        school.level
+                                                                    }
+                                                                </Badge>
+                                                            </TableCell>
+                                                            <TableCell>
+                                                                <span className="font-medium text-teal-700 dark:text-teal-300">
+                                                                    {
+                                                                        school.classes_count
+                                                                    }
+                                                                </span>
+                                                            </TableCell>
+                                                            <TableCell>
+                                                                <span className="font-medium text-violet-700 dark:text-violet-300">
+                                                                    {
+                                                                        school.teachers_count
+                                                                    }
+                                                                </span>
+                                                            </TableCell>
+                                                            <TableCell>
+                                                                <span className="font-medium text-sky-700 dark:text-sky-300">
+                                                                    {
+                                                                        school.staff_members_count
+                                                                    }
+                                                                </span>
+                                                            </TableCell>
+                                                            <TableCell>
+                                                                <span className="font-medium text-blue-700 dark:text-blue-300">
+                                                                    {
+                                                                        school.students_count
+                                                                    }
+                                                                </span>
+                                                            </TableCell>
+                                                        </TableRow>
+                                                    ))}
+                                                </>
+                                            )}
                                         </TableBody>
                                     </Table>
                                 </CardContent>
@@ -438,31 +449,35 @@ export default function Dashboard({
                                     </Button>
                                 </CardHeader>
                                 <CardContent className="space-y-3">
-                                    {recentStudents.map((student) => (
-                                        <div
-                                            key={student.id}
-                                            className="flex items-center justify-between rounded-md border p-2.5 text-sm"
-                                        >
-                                            <div className="min-w-0">
-                                                <p className="truncate font-medium">
-                                                    {student.name}
-                                                </p>
-                                                <p className="truncate text-xs text-muted-foreground">
-                                                    {student.nis} •{' '}
-                                                    {student.school_name} (
-                                                    {student.class_name})
-                                                </p>
-                                            </div>
-                                            <Badge
-                                                variant="outline"
-                                                className={statusBadgeClass(
-                                                    student.status,
-                                                )}
+                                    {recentStudents === undefined ? (
+                                        <RecentStudentsSkeleton />
+                                    ) : (
+                                        recentStudents.map((student) => (
+                                            <div
+                                                key={student.id}
+                                                className="flex items-center justify-between rounded-md border p-2.5 text-sm"
                                             >
-                                                {student.status}
-                                            </Badge>
-                                        </div>
-                                    ))}
+                                                <div className="min-w-0">
+                                                    <p className="truncate font-medium">
+                                                        {student.name}
+                                                    </p>
+                                                    <p className="truncate text-xs text-muted-foreground">
+                                                        {student.nis} •{' '}
+                                                        {student.school_name} (
+                                                        {student.class_name})
+                                                    </p>
+                                                </div>
+                                                <Badge
+                                                    variant="outline"
+                                                    className={statusBadgeClass(
+                                                        student.status,
+                                                    )}
+                                                >
+                                                    {student.status}
+                                                </Badge>
+                                            </div>
+                                        ))
+                                    )}
                                 </CardContent>
                             </Card>
                         </div>
@@ -569,16 +584,112 @@ export default function Dashboard({
 
                     {canViewMatrix && (
                         <TabsContent value="matriks">
-                            <DashboardMatrixView
-                                stats={stats}
-                                schools={schools}
-                                matrix={matrix}
-                            />
+                            {matrix && schools ? (
+                                <DashboardMatrixView
+                                    stats={stats}
+                                    schools={schools}
+                                    matrix={matrix}
+                                />
+                            ) : (
+                                <DashboardMatrixSkeleton />
+                            )}
                         </TabsContent>
                     )}
                 </Tabs>
             </div>
         </>
+    );
+}
+
+function SchoolsTableSkeleton() {
+    return (
+        <>
+            {Array.from({ length: 5 }).map((_, idx) => (
+                <TableRow key={idx}>
+                    <TableCell>
+                        <Skeleton className="h-4 w-40" />
+                    </TableCell>
+                    <TableCell>
+                        <Skeleton className="h-4 w-12" />
+                    </TableCell>
+                    <TableCell>
+                        <Skeleton className="h-4 w-10" />
+                    </TableCell>
+                    <TableCell>
+                        <Skeleton className="h-4 w-10" />
+                    </TableCell>
+                    <TableCell>
+                        <Skeleton className="h-4 w-10" />
+                    </TableCell>
+                    <TableCell>
+                        <Skeleton className="h-4 w-10" />
+                    </TableCell>
+                </TableRow>
+            ))}
+        </>
+    );
+}
+
+function RecentStudentsSkeleton() {
+    return (
+        <>
+            {Array.from({ length: 5 }).map((_, idx) => (
+                <div
+                    key={idx}
+                    className="flex items-center justify-between rounded-md border p-2.5"
+                >
+                    <div className="min-w-0 space-y-2">
+                        <Skeleton className="h-4 w-36" />
+                        <Skeleton className="h-3 w-52" />
+                    </div>
+                </div>
+            ))}
+        </>
+    );
+}
+
+function DashboardMatrixSkeleton() {
+    return (
+        <div className="space-y-6" aria-busy="true">
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                {Array.from({ length: 4 }).map((_, idx) => (
+                    <Card key={idx} className="py-3">
+                        <CardHeader className="space-y-2 px-4 pb-0">
+                            <Skeleton className="h-3 w-28" />
+                            <Skeleton className="h-8 w-16" />
+                        </CardHeader>
+                        <CardContent className="space-y-2 px-4">
+                            <Skeleton className="h-3 w-full" />
+                            <Skeleton className="h-8 w-full" />
+                        </CardContent>
+                    </Card>
+                ))}
+            </div>
+
+            <div className="grid gap-6 lg:grid-cols-3">
+                {Array.from({ length: 3 }).map((_, idx) => (
+                    <Card key={idx}>
+                        <CardHeader className="space-y-2">
+                            <Skeleton className="h-4 w-40" />
+                            <Skeleton className="h-3 w-56" />
+                        </CardHeader>
+                        <CardContent className="flex justify-center py-4">
+                            <Skeleton className="size-40 rounded-full" />
+                        </CardContent>
+                    </Card>
+                ))}
+            </div>
+
+            <Card>
+                <CardHeader className="space-y-2">
+                    <Skeleton className="h-4 w-52" />
+                    <Skeleton className="h-3 w-72" />
+                </CardHeader>
+                <CardContent>
+                    <Skeleton className="h-48 w-full" />
+                </CardContent>
+            </Card>
+        </div>
     );
 }
 

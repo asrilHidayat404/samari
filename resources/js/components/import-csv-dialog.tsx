@@ -3,6 +3,7 @@ import {
     AlertCircle,
     ArrowDown,
     ArrowUp,
+    Ban,
     CheckCircle2,
     ChevronLeft,
     ChevronRight,
@@ -85,6 +86,8 @@ function statusLabel(status: ImportLogItem['status']): {
             return { text: 'Gagal', variant: 'destructive' };
         case 'processing':
             return { text: 'Diproses', variant: 'secondary' };
+        case 'cancelled':
+            return { text: 'Dibatalkan', variant: 'outline' };
         default:
             return { text: 'Antrean', variant: 'outline' };
     }
@@ -94,7 +97,15 @@ function isActiveStatus(status: ImportLogItem['status']): boolean {
     return status === 'queued' || status === 'processing';
 }
 
-function LogCard({ log }: { log: ImportLogItem }) {
+function LogCard({
+    log,
+    onCancel,
+    cancelling = false,
+}: {
+    log: ImportLogItem;
+    onCancel?: (log: ImportLogItem) => void;
+    cancelling?: boolean;
+}) {
     const badge = statusLabel(log.status);
     const processedRows = log.success_rows + log.failed_rows;
     const percent =
@@ -114,7 +125,9 @@ function LogCard({ log }: { log: ImportLogItem }) {
                     ) : (
                         <AlertCircle className="size-4 shrink-0 text-destructive" />
                     )}
-                    <span className="truncate font-medium">{log.file_name}</span>
+                    <span className="truncate font-medium">
+                        {log.file_name}
+                    </span>
                 </div>
                 <Badge variant={badge.variant}>{badge.text}</Badge>
             </div>
@@ -144,7 +157,9 @@ function LogCard({ log }: { log: ImportLogItem }) {
                                     ? 'bg-destructive'
                                     : 'bg-primary'
                             } ${
-                                log.total_rows === 0 ? 'w-1/3 animate-pulse' : ''
+                                log.total_rows === 0
+                                    ? 'w-1/3 animate-pulse'
+                                    : ''
                             }`}
                             style={
                                 log.total_rows > 0
@@ -175,6 +190,24 @@ function LogCard({ log }: { log: ImportLogItem }) {
                     </div>
                 </div>
             )}
+
+            {active && onCancel ? (
+                <div className="flex justify-end">
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-6 gap-1 px-2 text-[11px] text-destructive hover:text-destructive"
+                        disabled={cancelling}
+                        onClick={() => onCancel(log)}
+                    >
+                        <Ban className="size-3" />
+                        <span>
+                            {cancelling ? 'Membatalkan...' : 'Batalkan'}
+                        </span>
+                    </Button>
+                </div>
+            ) : null}
 
             {log.error_file_url && (
                 <div className="flex items-center justify-between gap-2 rounded bg-destructive/5 px-2.5 py-1.5 text-[11px]">
@@ -257,6 +290,7 @@ export function ImportCsvDialog({
     const [logs, setLogs] = useState<ImportLogItem[]>(initialLogs);
     const [justFinishedIds, setJustFinishedIds] = useState<number[]>([]);
     const [polling, setPolling] = useState(false);
+    const [cancellingId, setCancellingId] = useState<number | null>(null);
     const fileInputRef = useRef<HTMLInputElement | null>(null);
     const hadActiveJobRef = useRef(false);
 
@@ -357,7 +391,8 @@ export function ImportCsvDialog({
                 const finishedIds = prevActiveIds.filter(
                     (id) =>
                         !json.logs.some(
-                            (log) => log.id === id && isActiveStatus(log.status),
+                            (log) =>
+                                log.id === id && isActiveStatus(log.status),
                         ),
                 );
                 markJustFinished(finishedIds);
@@ -397,6 +432,25 @@ export function ImportCsvDialog({
 
         return () => window.clearInterval(interval);
     });
+
+    const handleCancel = (log: ImportLogItem) => {
+        setCancellingId(log.id);
+        router.post(
+            MasterImportController.cancel.url(log.id),
+            {},
+            {
+                preserveScroll: true,
+                preserveState: true,
+                onSuccess: () => {
+                    void fetchStatus();
+                    if (tab === 'history') {
+                        void fetchHistory(historyPage);
+                    }
+                },
+                onFinish: () => setCancellingId(null),
+            },
+        );
+    };
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
@@ -513,9 +567,7 @@ export function ImportCsvDialog({
                                                 download
                                             >
                                                 <Download className="size-4" />
-                                                <span>
-                                                    Template CSV (.csv)
-                                                </span>
+                                                <span>Template CSV (.csv)</span>
                                             </a>
                                         </Button>
                                     </div>
@@ -560,9 +612,9 @@ export function ImportCsvDialog({
                                     </div>
                                     <div className="flex items-center justify-between gap-2">
                                         <p className="text-xs text-muted-foreground">
-                                            Hanya mendukung format .xlsx dan .csv
-                                            (maks. 5 MB). Diproses async via
-                                            Queue Job.
+                                            Hanya mendukung format .xlsx dan
+                                            .csv (maks. 5 MB). Diproses async
+                                            via Queue Job.
                                         </p>
                                         <Button
                                             type="submit"
@@ -608,6 +660,10 @@ export function ImportCsvDialog({
                                                 <LogCard
                                                     key={log.id}
                                                     log={log}
+                                                    onCancel={handleCancel}
+                                                    cancelling={
+                                                        cancellingId === log.id
+                                                    }
                                                 />
                                             ))}
                                         </div>
@@ -773,20 +829,47 @@ export function ImportCsvDialog({
                                                                 )}
                                                             </TableCell>
                                                             <TableCell>
-                                                                <Badge
-                                                                    variant={
-                                                                        badge.variant
-                                                                    }
-                                                                >
-                                                                    {
-                                                                        badge.text
-                                                                    }
-                                                                </Badge>
+                                                                <div className="flex flex-col items-start gap-1.5">
+                                                                    <Badge
+                                                                        variant={
+                                                                            badge.variant
+                                                                        }
+                                                                    >
+                                                                        {
+                                                                            badge.text
+                                                                        }
+                                                                    </Badge>
+                                                                    {isActiveStatus(
+                                                                        log.status,
+                                                                    ) ? (
+                                                                        <Button
+                                                                            type="button"
+                                                                            variant="outline"
+                                                                            size="sm"
+                                                                            className="h-6 gap-1 px-2 text-[11px] text-destructive hover:text-destructive"
+                                                                            disabled={
+                                                                                cancellingId ===
+                                                                                log.id
+                                                                            }
+                                                                            onClick={() =>
+                                                                                handleCancel(
+                                                                                    log,
+                                                                                )
+                                                                            }
+                                                                        >
+                                                                            <Ban className="size-3" />
+                                                                            <span>
+                                                                                {cancellingId ===
+                                                                                log.id
+                                                                                    ? 'Membatalkan...'
+                                                                                    : 'Batalkan'}
+                                                                            </span>
+                                                                        </Button>
+                                                                    ) : null}
+                                                                </div>
                                                             </TableCell>
                                                             <TableCell className="text-right">
-                                                                {
-                                                                    log.total_rows
-                                                                }
+                                                                {log.total_rows}
                                                             </TableCell>
                                                             <TableCell className="text-right">
                                                                 {
@@ -806,9 +889,7 @@ export function ImportCsvDialog({
                                                                 )}
                                                             </TableCell>
                                                             <TableCell className="text-muted-foreground">
-                                                                {
-                                                                    log.created_at
-                                                                }
+                                                                {log.created_at}
                                                             </TableCell>
                                                             <TableCell className="text-right">
                                                                 {log.error_file_url ? (

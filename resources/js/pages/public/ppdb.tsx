@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import PublicAdmissionController from '@/actions/App/Http/Controllers/PublicAdmissionController';
+import { AsyncSelect, fetchOptionList } from '@/components/async-select';
 import InputError from '@/components/input-error';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -437,47 +438,35 @@ export default function PublicPpdbPage({
                                                         <Label>
                                                             Unit Madrasah Tujuan
                                                         </Label>
-                                                        <Select
+                                                        <AsyncSelect
                                                             value={
                                                                 form.data
                                                                     .school_id
                                                             }
-                                                            onValueChange={(
-                                                                val,
-                                                            ) =>
+                                                            onChange={(val) =>
                                                                 form.setData(
                                                                     'school_id',
                                                                     val,
                                                                 )
                                                             }
-                                                        >
-                                                            <SelectTrigger className="w-full">
-                                                                <SelectValue />
-                                                            </SelectTrigger>
-                                                            <SelectContent>
-                                                                {schools.map(
-                                                                    (s) => (
-                                                                        <SelectItem
-                                                                            key={
-                                                                                s.id
-                                                                            }
-                                                                            value={String(
-                                                                                s.id,
-                                                                            )}
-                                                                        >
-                                                                            {
-                                                                                s.name
-                                                                            }{' '}
-                                                                            (
-                                                                            {
-                                                                                s.level
-                                                                            }
-                                                                            )
-                                                                        </SelectItem>
+                                                            placeholder="Pilih unit madrasah"
+                                                            initialOptions={schools.map(
+                                                                (s) => ({
+                                                                    value: String(
+                                                                        s.id,
                                                                     ),
-                                                                )}
-                                                            </SelectContent>
-                                                        </Select>
+                                                                    label: `${s.name} (${s.level})`,
+                                                                }),
+                                                            )}
+                                                            loadOptions={(
+                                                                search,
+                                                            ) =>
+                                                                fetchOptionList(
+                                                                    '/ppdb/schools',
+                                                                    { search },
+                                                                )
+                                                            }
+                                                        />
                                                         <InputError
                                                             message={
                                                                 form.errors

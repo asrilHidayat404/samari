@@ -71,7 +71,10 @@ export function AppSidebarHeader({
                     <Breadcrumbs breadcrumbs={breadcrumbs} />
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div
+                    className="flex items-center gap-2"
+                    data-tour="app-header-actions"
+                >
                     <ThemeToggle />
 
                     {auth.user && (
@@ -80,6 +83,7 @@ export function AppSidebarHeader({
                                 <Button
                                     type="button"
                                     variant="outline"
+                                    data-tour="user-menu"
                                     className={cn(
                                         'h-9 gap-2 px-2.5 text-left',
                                         isImpersonating &&

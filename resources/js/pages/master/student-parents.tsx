@@ -1,6 +1,7 @@
 import { Head, router, useForm } from '@inertiajs/react';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
+    Download,
     MoreHorizontal,
     Pencil,
     Plus,
@@ -10,8 +11,10 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import StudentParentController from '@/actions/App/Http/Controllers/Master/StudentParentController';
+import { AsyncSelect, fetchOptionList } from '@/components/async-select';
 import { ConfirmDeleteDialog } from '@/components/confirm-delete-dialog';
 import { DataTable, DataTableColumnHeader } from '@/components/data-table';
+import { ExportCsvDialog } from '@/components/export-csv-dialog';
 import InputError from '@/components/input-error';
 import { PageHeader } from '@/components/page-header';
 import { Badge } from '@/components/ui/badge';
@@ -44,10 +47,18 @@ import {
 } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
-import type { StudentOption, StudentParentItem } from '@/types/school';
+import { useServerTable } from '@/hooks/use-server-table';
+import type {
+    StudentOption,
+    StudentParentItem,
+    TablePagination,
+    TableState,
+} from '@/types/school';
 
 type Props = {
     studentParents: StudentParentItem[];
+    pagination: TablePagination;
+    tableState: TableState;
     students: StudentOption[];
 };
 
@@ -57,8 +68,17 @@ type StudentLinkRow = {
     is_primary: boolean;
 };
 
-export default function WaliMuridPage({ studentParents, students }: Props) {
+export default function WaliMuridPage({
+    studentParents,
+    pagination,
+    tableState,
+    students,
+}: Props) {
+    const { isLoading, applyServerTableState } = useServerTable({
+        only: ['studentParents', 'pagination', 'tableState'],
+    });
     const [formOpen, setFormOpen] = useState(false);
+    const [exportOpen, setExportOpen] = useState(false);
     const [editing, setEditing] = useState<StudentParentItem | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<StudentParentItem | null>(
         null,
@@ -258,10 +278,20 @@ export default function WaliMuridPage({ studentParents, students }: Props) {
                     description="Kelola data orang tua / wali murid beserta tautan ke satu atau lebih murid di madrasah."
                     badge="Data Master"
                     actions={
-                        <Button onClick={openCreate}>
-                            <Plus className="size-4" />
-                            <span>Tambah Wali Murid</span>
-                        </Button>
+                        <>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => setExportOpen(true)}
+                            >
+                                <Download className="size-4" />
+                                <span>Export</span>
+                            </Button>
+                            <Button onClick={openCreate}>
+                                <Plus className="size-4" />
+                                <span>Tambah Wali Murid</span>
+                            </Button>
+                        </>
                     }
                 />
 
@@ -269,6 +299,19 @@ export default function WaliMuridPage({ studentParents, students }: Props) {
                     columns={columns}
                     data={studentParents}
                     searchPlaceholder="Cari NIK, nama wali, no. HP, pekerjaan..."
+                    serverPagination={{
+                        page: pagination.current_page,
+                        perPage: pagination.per_page,
+                        total: pagination.total,
+                        lastPage: pagination.last_page,
+                    }}
+                    serverInitialState={{
+                        search: tableState.search ?? undefined,
+                        sort: tableState.sort ?? undefined,
+                        direction: tableState.direction ?? undefined,
+                    }}
+                    onServerStateChange={applyServerTableState}
+                    isLoading={isLoading}
                 />
 
                 <Dialog open={formOpen} onOpenChange={setFormOpen}>
@@ -436,9 +479,9 @@ export default function WaliMuridPage({ studentParents, students }: Props) {
                                         className="grid items-center gap-2 rounded-md border bg-muted/30 p-2 sm:grid-cols-12"
                                     >
                                         <div className="sm:col-span-5">
-                                            <Select
+                                            <AsyncSelect
                                                 value={link.student_id}
-                                                onValueChange={(val) => {
+                                                onChange={(val) => {
                                                     const next = [
                                                         ...form.data
                                                             .student_links,
@@ -452,21 +495,20 @@ export default function WaliMuridPage({ studentParents, students }: Props) {
                                                         next,
                                                     );
                                                 }}
-                                            >
-                                                <SelectTrigger className="w-full">
-                                                    <SelectValue placeholder="Pilih murid" />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    {students.map((s) => (
-                                                        <SelectItem
-                                                            key={s.id}
-                                                            value={String(s.id)}
-                                                        >
-                                                            {s.name} ({s.nis})
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
+                                                placeholder="Pilih murid"
+                                                initialOptions={students.map(
+                                                    (s) => ({
+                                                        value: String(s.id),
+                                                        label: `${s.name} (${s.nis})`,
+                                                    }),
+                                                )}
+                                                loadOptions={(search) =>
+                                                    fetchOptionList(
+                                                        '/master/options/students',
+                                                        { search },
+                                                    )
+                                                }
+                                            />
                                         </div>
                                         <div className="sm:col-span-3">
                                             <Select
@@ -586,6 +628,16 @@ export default function WaliMuridPage({ studentParents, students }: Props) {
                             { preserveScroll: true },
                         );
                     }}
+                />
+
+                <ExportCsvDialog
+                    open={exportOpen}
+                    onOpenChange={setExportOpen}
+                    type="student_parents"
+                    title="Export Wali Murid (Async Job)"
+                    description="Export data wali murid ke Excel (.xlsx) atau CSV secara asynchronous melalui Laravel Queue Job. Filter yang dipilih akan direkam di riwayat export."
+                    showGender
+                    searchPlaceholder="Cari nama, NIK, no. HP wali..."
                 />
             </div>
         </>

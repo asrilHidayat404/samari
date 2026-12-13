@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Master;
 
+use App\Http\Controllers\Concerns\PaginatesIndexTable;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Master\StaffMemberRequest;
 use App\Models\School;
@@ -17,6 +18,8 @@ use Inertia\Response;
 
 class StaffMemberController extends Controller
 {
+    use PaginatesIndexTable;
+
     public function __construct(private readonly AuthorizationService $auth) {}
 
     public function index(Request $request): Response
@@ -27,32 +30,52 @@ class StaffMemberController extends Controller
         $user = $request->user();
         $scopedSchoolId = $this->auth->resolvedSchoolId($user);
 
-        $staffMembers = StaffMember::query()
+        $search = $this->tableSearch($request);
+        $schoolIdFilter = $request->integer('school_id');
+        $employmentStatus = (string) $request->query('employment_status', '');
+        $sort = (string) $request->query('sort', '');
+        $direction = $this->tableDirection($request);
+
+        $paginator = StaffMember::query()
             ->when($scopedSchoolId !== null, fn ($q) => $q->where('school_id', $scopedSchoolId))
+            ->when($schoolIdFilter > 0, fn ($q) => $q->where('school_id', $schoolIdFilter))
+            ->when($employmentStatus !== '', fn ($q) => $q->where('employment_status', $employmentStatus))
+            ->when($search !== '', fn ($q) => $q->where(function ($w) use ($search): void {
+                $w->where('employee_code', 'like', "%{$search}%")
+                    ->orWhere('name', 'like', "%{$search}%")
+                    ->orWhere('role_title', 'like', "%{$search}%")
+                    ->orWhere('email', 'like', "%{$search}%")
+                    ->orWhere('phone', 'like', "%{$search}%")
+                    ->orWhereHas('school', fn ($s) => $s->where('name', 'like', "%{$search}%"));
+            }))
+            ->when(in_array($sort, ['employee_code', 'name'], true), fn ($q) => $q->orderBy($sort, $direction), fn ($q) => $q->latest('id'))
             ->with('school:id,name,level')
-            ->latest('id')
-            ->get()
-            ->map(fn (StaffMember $staff): array => [
-                'id' => $staff->id,
-                'school_id' => $staff->school_id,
-                'school_name' => $staff->school->name ?? '-',
-                'employee_code' => $staff->employee_code,
-                'name' => $staff->name,
-                'gender' => $staff->gender,
-                'role_title' => $staff->role_title,
-                'employment_status' => $staff->employment_status,
-                'phone' => $staff->phone,
-                'email' => $staff->email,
-                'status' => $staff->status,
-            ]);
+            ->paginate($this->tablePerPage($request));
+
+        $staffMembers = $paginator->through(fn (StaffMember $staff): array => [
+            'id' => $staff->id,
+            'school_id' => $staff->school_id,
+            'school_name' => $staff->school->name ?? '-',
+            'employee_code' => $staff->employee_code,
+            'name' => $staff->name,
+            'gender' => $staff->gender,
+            'role_title' => $staff->role_title,
+            'employment_status' => $staff->employment_status,
+            'phone' => $staff->phone,
+            'email' => $staff->email,
+            'status' => $staff->status,
+        ])->items();
 
         $schools = School::query()
             ->when($scopedSchoolId !== null, fn ($q) => $q->whereKey($scopedSchoolId))
             ->orderBy('name')
+            ->limit(250)
             ->get(['id', 'name', 'level']);
 
         return Inertia::render('master/staff', [
             'staffMembers' => $staffMembers,
+            'pagination' => $this->tablePagination($paginator),
+            'tableState' => $this->tableState($request, ['school_id', 'employment_status']),
             'schools' => $schools,
             'importLogs' => app(MasterImportService::class)->recentLogs(MasterImportService::TYPE_STAFF, $user),
         ]);

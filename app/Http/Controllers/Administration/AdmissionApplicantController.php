@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Administration;
 
 use App\Enums\Permission;
 use App\Enums\UserRole;
+use App\Http\Controllers\Concerns\PaginatesIndexTable;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Administration\AdmissionApplicantRequest;
 use App\Models\AcademicYear;
@@ -23,6 +24,8 @@ use Inertia\Response;
 
 class AdmissionApplicantController extends Controller
 {
+    use PaginatesIndexTable;
+
     public function __construct(private readonly AuthorizationService $auth) {}
 
     public function index(Request $request): Response
@@ -34,6 +37,12 @@ class AdmissionApplicantController extends Controller
         $isSuperadmin = $this->auth->effectiveRole($user) === UserRole::SUPERADMIN;
         $scopedSchoolId = $isSuperadmin ? null : $this->auth->resolvedSchoolId($user);
 
+        $search = $this->tableSearch($request);
+        $administrationStatus = (string) $request->query('administration_status', '');
+        $selectionStatus = (string) $request->query('selection_status', '');
+        $sort = (string) $request->query('sort', '');
+        $direction = $this->tableDirection($request);
+
         $applicantsQuery = AdmissionApplicant::query()
             ->with([
                 'school:id,name,level',
@@ -41,13 +50,26 @@ class AdmissionApplicantController extends Controller
                 'period.academicYear:id,name',
                 'convertedStudent:id,nis,school_class_id',
             ])
-            ->latest('id');
+            ->when($administrationStatus !== '', fn ($q) => $q->where('administration_status', $administrationStatus))
+            ->when($selectionStatus !== '', fn ($q) => $q->where('selection_status', $selectionStatus))
+            ->when($search !== '', fn ($q) => $q->where(function ($w) use ($search): void {
+                $w->where('registration_number', 'like', "%{$search}%")
+                    ->orWhere('full_name', 'like', "%{$search}%")
+                    ->orWhere('nik', 'like', "%{$search}%")
+                    ->orWhere('nisn', 'like', "%{$search}%")
+                    ->orWhere('previous_school', 'like', "%{$search}%")
+                    ->orWhere('parent_name', 'like', "%{$search}%")
+                    ->orWhereHas('school', fn ($s) => $s->where('name', 'like', "%{$search}%"));
+            }))
+            ->when(in_array($sort, ['registration_number', 'full_name'], true), fn ($q) => $q->orderBy($sort, $direction), fn ($q) => $q->latest('id'));
 
         if (! $isSuperadmin) {
             $applicantsQuery->where('school_id', $scopedSchoolId ?? 0);
         }
 
-        $applicants = $applicantsQuery->get()->map(function (AdmissionApplicant $applicant): array {
+        $paginator = $applicantsQuery->paginate($this->tablePerPage($request));
+
+        $applicants = $paginator->through(function (AdmissionApplicant $applicant): array {
             $requiredDocs = $applicant->period->required_documents ?? [];
             $checklist = $applicant->document_checklist ?? [];
 
@@ -86,12 +108,13 @@ class AdmissionApplicantController extends Controller
                 'submitted_via' => $applicant->submitted_via,
                 'created_at' => $applicant->created_at?->format('d/m/Y') ?? '-',
             ];
-        });
+        })->items();
 
         $periods = AdmissionPeriod::query()
             ->with('academicYear:id,name,semester,status')
             ->withCount('applicants')
             ->orderByDesc('start_date')
+            ->limit(250)
             ->get()
             ->map(fn (AdmissionPeriod $period): array => [
                 'id' => $period->id,
@@ -118,6 +141,7 @@ class AdmissionApplicantController extends Controller
 
         $academicYears = AcademicYear::query()
             ->orderByDesc('start_date')
+            ->limit(250)
             ->get(['id', 'name', 'semester', 'status'])
             ->map(fn (AcademicYear $year): array => [
                 'id' => $year->id,
@@ -126,9 +150,11 @@ class AdmissionApplicantController extends Controller
 
         return Inertia::render('administration/admissions', [
             'applicants' => $applicants,
+            'pagination' => $this->tablePagination($paginator),
+            'tableState' => $this->tableState($request, ['administration_status', 'selection_status']),
             'periods' => $periods,
-            'schools' => $schoolsQuery->get(['id', 'name', 'level']),
-            'classes' => $classesQuery->get(['id', 'school_id', 'name', 'grade_level']),
+            'schools' => $schoolsQuery->limit(250)->get(['id', 'name', 'level']),
+            'classes' => $classesQuery->limit(250)->get(['id', 'school_id', 'name', 'grade_level']),
             'academicYears' => $academicYears,
             'canManagePeriods' => $isSuperadmin,
             'publicRegistrationUrl' => route('ppdb.public.index'),

@@ -10,7 +10,9 @@ import type {
     Column,
     ColumnDef,
     ColumnFiltersState,
+    PaginationState,
     SortingState,
+    Updater,
     VisibilityState,
 } from '@tanstack/react-table';
 import {
@@ -36,6 +38,7 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
     Select,
     SelectContent,
@@ -64,6 +67,28 @@ export type DataTableFilterConfig = {
     options: DataTableFilterOption[];
 };
 
+export type ServerPagination = {
+    page: number;
+    perPage: number;
+    total: number;
+    lastPage: number;
+};
+
+export type ServerTableState = {
+    page: number;
+    perPage: number;
+    search: string;
+    sorting: SortingState;
+    filters: Record<string, string | undefined>;
+};
+
+export type ServerInitialState = {
+    search?: string;
+    sort?: string;
+    direction?: string;
+    filters?: Record<string, string | undefined>;
+};
+
 type DataTableProps<TData, TValue> = {
     columns: ColumnDef<TData, TValue>[];
     data: TData[];
@@ -74,6 +99,10 @@ type DataTableProps<TData, TValue> = {
     emptyTitle?: string;
     emptyDescription?: string;
     pageSizeOptions?: number[];
+    serverPagination?: ServerPagination;
+    serverInitialState?: ServerInitialState;
+    onServerStateChange?: (state: ServerTableState) => void;
+    isLoading?: boolean;
 };
 
 export function DataTableColumnHeader<TData, TValue>({
@@ -124,14 +153,154 @@ export function DataTable<TData, TValue>({
     emptyTitle = 'Belum ada data',
     emptyDescription = 'Data tidak ditemukan atau belum ditambahkan.',
     pageSizeOptions = [5, 10, 20, 50],
+    serverPagination,
+    serverInitialState,
+    onServerStateChange,
+    isLoading = false,
 }: DataTableProps<TData, TValue>) {
-    const [sorting, setSorting] = React.useState<SortingState>([]);
+    const isServer =
+        serverPagination !== undefined && onServerStateChange !== undefined;
+    const [sorting, setSorting] = React.useState<SortingState>(() =>
+        serverInitialState?.sort
+            ? [
+                  {
+                      id: serverInitialState.sort,
+                      desc: serverInitialState.direction !== 'asc',
+                  },
+              ]
+            : [],
+    );
     const [columnFilters, setColumnFilters] =
-        React.useState<ColumnFiltersState>([]);
-    const [globalFilter, setGlobalFilter] = React.useState('');
+        React.useState<ColumnFiltersState>(() =>
+            Object.entries(serverInitialState?.filters ?? {})
+                .filter(([, value]) => value)
+                .map(([id, value]) => ({ id, value })),
+        );
+    const [globalFilter, setGlobalFilter] = React.useState(
+        serverInitialState?.search ?? '',
+    );
     const [columnVisibility, setColumnVisibility] =
         React.useState<VisibilityState>({});
     const [rowSelection, setRowSelection] = React.useState({});
+    const searchTimer = React.useRef<ReturnType<typeof setTimeout> | null>(
+        null,
+    );
+
+    const notifyServer = React.useCallback(
+        (
+            overrides: Partial<ServerTableState> & {
+                sorting?: SortingState;
+                filters?: Record<string, string | undefined>;
+            } = {},
+        ) => {
+            if (!isServer || !serverPagination || !onServerStateChange) {
+                return;
+            }
+
+            const nextFilters: Record<string, string | undefined> = {
+                ...Object.fromEntries(
+                    columnFilters.map((filter) => [
+                        filter.id,
+                        filter.value as string | undefined,
+                    ]),
+                ),
+                ...overrides.filters,
+            };
+
+            onServerStateChange({
+                page: overrides.page ?? serverPagination.page,
+                perPage: overrides.perPage ?? serverPagination.perPage,
+                search: overrides.search ?? globalFilter,
+                sorting: overrides.sorting ?? sorting,
+                filters: nextFilters,
+            });
+        },
+        [
+            columnFilters,
+            globalFilter,
+            isServer,
+            onServerStateChange,
+            serverPagination,
+            sorting,
+        ],
+    );
+
+    const notifyRef = React.useRef(notifyServer);
+    notifyRef.current = notifyServer;
+
+    React.useEffect(
+        () => () => {
+            if (searchTimer.current) {
+                clearTimeout(searchTimer.current);
+            }
+        },
+        [],
+    );
+
+    const handleSortingChange = React.useCallback(
+        (updater: Updater<SortingState>) => {
+            const next =
+                typeof updater === 'function' ? updater(sorting) : updater;
+            setSorting(next);
+
+            if (isServer) {
+                notifyRef.current({
+                    page: 1,
+                    sorting: next,
+                    search: globalFilter,
+                });
+            }
+        },
+        [globalFilter, isServer, sorting],
+    );
+
+    const handleColumnFiltersChange = React.useCallback(
+        (updater: Updater<ColumnFiltersState>) => {
+            const next =
+                typeof updater === 'function'
+                    ? updater(columnFilters)
+                    : updater;
+            setColumnFilters(next);
+
+            if (isServer) {
+                notifyRef.current({
+                    page: 1,
+                    search: globalFilter,
+                    sorting,
+                    filters: Object.fromEntries(
+                        next.map((filter) => [
+                            filter.id,
+                            filter.value as string | undefined,
+                        ]),
+                    ),
+                });
+            }
+        },
+        [columnFilters, globalFilter, isServer, sorting],
+    );
+
+    const handlePaginationChange = React.useCallback(
+        (updater: Updater<PaginationState>) => {
+            if (!isServer || !serverPagination) {
+                return;
+            }
+
+            const previous: PaginationState = {
+                pageIndex: serverPagination.page - 1,
+                pageSize: serverPagination.perPage,
+            };
+            const next =
+                typeof updater === 'function' ? updater(previous) : updater;
+
+            notifyRef.current({
+                page: next.pageIndex + 1,
+                perPage: next.pageSize,
+                search: globalFilter,
+                sorting,
+            });
+        },
+        [globalFilter, isServer, serverPagination, sorting],
+    );
 
     const table = useReactTable({
         data,
@@ -139,31 +308,64 @@ export function DataTable<TData, TValue>({
         state: {
             sorting,
             columnFilters,
-            globalFilter: searchColumnId ? undefined : globalFilter,
+            globalFilter: isServer || searchColumnId ? undefined : globalFilter,
             columnVisibility,
             rowSelection,
+            ...(isServer
+                ? {
+                      pagination: {
+                          pageIndex: serverPagination.page - 1,
+                          pageSize: serverPagination.perPage,
+                      },
+                  }
+                : {}),
         },
-        onSortingChange: setSorting,
-        onColumnFiltersChange: setColumnFilters,
+        onSortingChange: isServer ? handleSortingChange : setSorting,
+        onColumnFiltersChange: isServer
+            ? handleColumnFiltersChange
+            : setColumnFilters,
+        onPaginationChange: isServer ? handlePaginationChange : undefined,
         onGlobalFilterChange: setGlobalFilter,
         onColumnVisibilityChange: setColumnVisibility,
         onRowSelectionChange: setRowSelection,
+        manualPagination: isServer,
+        manualSorting: isServer,
+        manualFiltering: isServer,
+        pageCount: isServer ? serverPagination.lastPage : undefined,
         getCoreRowModel: getCoreRowModel(),
-        getSortedRowModel: getSortedRowModel(),
-        getFilteredRowModel: getFilteredRowModel(),
-        getPaginationRowModel: getPaginationRowModel(),
+        getSortedRowModel: isServer ? undefined : getSortedRowModel(),
+        getFilteredRowModel: isServer ? undefined : getFilteredRowModel(),
+        getPaginationRowModel: isServer ? undefined : getPaginationRowModel(),
         initialState: {
             pagination: {
-                pageSize: pageSizeOptions[1] ?? 10,
+                pageSize: serverPagination?.perPage ?? pageSizeOptions[1] ?? 10,
             },
         },
     });
 
-    const searchValue = searchColumnId
-        ? ((table.getColumn(searchColumnId)?.getFilterValue() as string) ?? '')
-        : globalFilter;
+    const searchValue = isServer
+        ? globalFilter
+        : searchColumnId
+          ? ((table.getColumn(searchColumnId)?.getFilterValue() as
+                | string
+                | undefined) ?? '')
+          : globalFilter;
 
     const handleSearchChange = (value: string) => {
+        if (isServer) {
+            setGlobalFilter(value);
+
+            if (searchTimer.current) {
+                clearTimeout(searchTimer.current);
+            }
+
+            searchTimer.current = setTimeout(() => {
+                notifyRef.current({ page: 1, search: value });
+            }, 350);
+
+            return;
+        }
+
         if (searchColumnId) {
             table.getColumn(searchColumnId)?.setFilterValue(value);
         } else {
@@ -171,8 +373,12 @@ export function DataTable<TData, TValue>({
         }
     };
 
-    const selectedCount = table.getFilteredSelectedRowModel().rows.length;
-    const totalFiltered = table.getFilteredRowModel().rows.length;
+    const selectedCount = isServer
+        ? Object.keys(rowSelection).length
+        : table.getFilteredSelectedRowModel().rows.length;
+    const totalFiltered = isServer
+        ? serverPagination.total
+        : table.getFilteredRowModel().rows.length;
 
     return (
         <div className="space-y-4">
@@ -286,7 +492,29 @@ export function DataTable<TData, TValue>({
                         ))}
                     </TableHeader>
                     <TableBody>
-                        {table.getRowModel().rows.length > 0 ? (
+                        {isLoading ? (
+                            Array.from({
+                                length: Math.min(
+                                    serverPagination?.perPage ?? 5,
+                                    10,
+                                ),
+                            }).map((_, index) => (
+                                <TableRow key={`skeleton-${index}`}>
+                                    {columns.map((column, columnIndex) => (
+                                        <TableCell key={columnIndex}>
+                                            <Skeleton
+                                                className={cn(
+                                                    'h-4',
+                                                    columnIndex === 0
+                                                        ? 'w-24'
+                                                        : 'w-full max-w-40',
+                                                )}
+                                            />
+                                        </TableCell>
+                                    ))}
+                                </TableRow>
+                            ))
+                        ) : table.getRowModel().rows.length > 0 ? (
                             table.getRowModel().rows.map((row) => (
                                 <TableRow
                                     key={row.id}

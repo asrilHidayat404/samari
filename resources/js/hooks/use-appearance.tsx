@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 
 export type ResolvedAppearance = 'light' | 'dark';
 export type Appearance = ResolvedAppearance | 'system';
@@ -93,10 +93,14 @@ export function useAppearance(): UseAppearanceReturn {
         () => currentAppearance,
         () => 'system',
     );
+    const [isMounted, setIsMounted] = useState(false);
 
-    const resolvedAppearance: ResolvedAppearance = isDarkMode(appearance)
-        ? 'dark'
-        : 'light';
+    useEffect(() => {
+        setIsMounted(true);
+    }, []);
+
+    const resolvedAppearance: ResolvedAppearance =
+        isMounted && isDarkMode(appearance) ? 'dark' : 'light';
 
     const updateAppearance = (mode: Appearance): void => {
         currentAppearance = mode;

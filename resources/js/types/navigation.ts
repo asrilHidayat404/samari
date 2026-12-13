@@ -13,9 +13,11 @@ export type NavItem = {
     isActive?: boolean;
     badge?: string;
     permission?: string;
+    disabled?: boolean;
 };
 
 export type NavGroup = {
     label: string;
     items: NavItem[];
+    tourId?: string;
 };

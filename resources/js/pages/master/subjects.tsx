@@ -2,6 +2,7 @@ import { Head, router, useForm } from '@inertiajs/react';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
     BookOpen,
+    Download,
     Layers,
     MoreHorizontal,
     Pencil,
@@ -10,8 +11,10 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import SubjectController from '@/actions/App/Http/Controllers/Master/SubjectController';
+import { AsyncSelect, fetchOptionList } from '@/components/async-select';
 import { ConfirmDeleteDialog } from '@/components/confirm-delete-dialog';
 import { DataTable, DataTableColumnHeader } from '@/components/data-table';
+import { ExportCsvDialog } from '@/components/export-csv-dialog';
 import InputError from '@/components/input-error';
 import { PageHeader } from '@/components/page-header';
 import { Badge } from '@/components/ui/badge';
@@ -43,6 +46,8 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import { usePermission } from '@/hooks/use-permission';
+import { useServerTable } from '@/hooks/use-server-table';
+import type { TablePagination, TableState } from '@/types/school';
 
 type ClassAssignment = {
     school_class_id: number;
@@ -89,6 +94,8 @@ type TeacherOption = {
 
 type Props = {
     subjects: SubjectItem[];
+    pagination: TablePagination;
+    tableState: TableState;
     schools: SchoolOption[];
     classes: ClassOption[];
     teachers: TeacherOption[];
@@ -96,14 +103,20 @@ type Props = {
 
 export default function MataPelajaranPage({
     subjects,
+    pagination,
+    tableState,
     schools,
     classes,
     teachers,
 }: Props) {
     const { can } = usePermission();
     const canManage = can('subjects.manage');
+    const { isLoading, applyServerTableState } = useServerTable({
+        only: ['subjects', 'pagination', 'tableState'],
+    });
 
     const [formOpen, setFormOpen] = useState(false);
+    const [exportOpen, setExportOpen] = useState(false);
     const [editing, setEditing] = useState<SubjectItem | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<SubjectItem | null>(null);
 
@@ -385,15 +398,25 @@ export default function MataPelajaranPage({
                     description="Kelola daftar mata pelajaran per madrasah, KKM, alokasi jam pelajaran, serta penugasan kelas dan guru pengampu."
                     badge="Data Master"
                     actions={
-                        canManage ? (
+                        <>
                             <Button
-                                onClick={openCreate}
-                                disabled={schools.length === 0}
+                                type="button"
+                                variant="outline"
+                                onClick={() => setExportOpen(true)}
                             >
-                                <Plus className="size-4" />
-                                <span>Tambah Mapel</span>
+                                <Download className="size-4" />
+                                <span>Export</span>
                             </Button>
-                        ) : undefined
+                            {canManage && (
+                                <Button
+                                    onClick={openCreate}
+                                    disabled={schools.length === 0}
+                                >
+                                    <Plus className="size-4" />
+                                    <span>Tambah Mapel</span>
+                                </Button>
+                            )}
+                        </>
                     }
                 />
 
@@ -401,6 +424,27 @@ export default function MataPelajaranPage({
                     columns={columns}
                     data={subjects}
                     searchPlaceholder="Cari kode, nama mapel, atau madrasah..."
+                    serverPagination={{
+                        page: pagination.current_page,
+                        perPage: pagination.per_page,
+                        total: pagination.total,
+                        lastPage: pagination.last_page,
+                    }}
+                    serverInitialState={{
+                        search: tableState.search ?? undefined,
+                        sort: tableState.sort ?? undefined,
+                        direction: tableState.direction ?? undefined,
+                        filters: {
+                            category: tableState.category
+                                ? String(tableState.category)
+                                : undefined,
+                            status: tableState.status
+                                ? String(tableState.status)
+                                : undefined,
+                        },
+                    }}
+                    onServerStateChange={applyServerTableState}
+                    isLoading={isLoading}
                     filters={[
                         {
                             columnId: 'category',
@@ -446,26 +490,23 @@ export default function MataPelajaranPage({
                             <div className="grid gap-4 sm:grid-cols-2">
                                 <div className="space-y-1.5 sm:col-span-2">
                                     <Label>Unit Madrasah</Label>
-                                    <Select
+                                    <AsyncSelect
                                         value={form.data.school_id}
-                                        onValueChange={(val) =>
+                                        onChange={(val) =>
                                             form.setData('school_id', val)
                                         }
-                                    >
-                                        <SelectTrigger className="w-full">
-                                            <SelectValue placeholder="Pilih madrasah" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {schools.map((s) => (
-                                                <SelectItem
-                                                    key={s.id}
-                                                    value={String(s.id)}
-                                                >
-                                                    {s.name} ({s.level})
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
+                                        placeholder="Pilih madrasah"
+                                        initialOptions={schools.map((s) => ({
+                                            value: String(s.id),
+                                            label: `${s.level} — ${s.name}`,
+                                        }))}
+                                        loadOptions={(search) =>
+                                            fetchOptionList(
+                                                '/master/options/schools',
+                                                { search },
+                                            )
+                                        }
+                                    />
                                     <InputError
                                         message={form.errors.school_id}
                                     />
@@ -699,49 +740,46 @@ export default function MataPelajaranPage({
                                                     </span>
                                                 </label>
 
-                                                <Select
-                                                    value={
-                                                        state.teacher_id ||
-                                                        'NONE'
-                                                    }
+                                                <AsyncSelect
+                                                    value={state.teacher_id}
                                                     disabled={!state.enabled}
-                                                    onValueChange={(val) =>
+                                                    onChange={(val) =>
                                                         setAssignmentMap(
                                                             (prev) => ({
                                                                 ...prev,
                                                                 [cls.id]: {
                                                                     ...state,
                                                                     teacher_id:
-                                                                        val ===
-                                                                        'NONE'
-                                                                            ? ''
-                                                                            : val,
+                                                                        val,
                                                                 },
                                                             }),
                                                         )
                                                     }
-                                                >
-                                                    <SelectTrigger className="w-full sm:w-64">
-                                                        <SelectValue placeholder="Pilih guru pengampu" />
-                                                    </SelectTrigger>
-                                                    <SelectContent>
-                                                        <SelectItem value="NONE">
-                                                            Belum ditentukan
-                                                        </SelectItem>
-                                                        {teachersForAssign.map(
-                                                            (t) => (
-                                                                <SelectItem
-                                                                    key={t.id}
-                                                                    value={String(
-                                                                        t.id,
-                                                                    )}
-                                                                >
-                                                                    {t.name}
-                                                                </SelectItem>
-                                                            ),
-                                                        )}
-                                                    </SelectContent>
-                                                </Select>
+                                                    placeholder="Pilih guru pengampu"
+                                                    allowEmpty
+                                                    emptyLabel="Belum ditentukan"
+                                                    className="w-full sm:w-64"
+                                                    initialOptions={teachersForAssign.map(
+                                                        (t) => ({
+                                                            value: String(t.id),
+                                                            label: t.name,
+                                                        }),
+                                                    )}
+                                                    loadOptions={(search) =>
+                                                        fetchOptionList(
+                                                            '/master/options/teachers',
+                                                            {
+                                                                search,
+                                                                school_id:
+                                                                    assigningSubject
+                                                                        ? String(
+                                                                              assigningSubject.school_id,
+                                                                          )
+                                                                        : undefined,
+                                                            },
+                                                        )
+                                                    }
+                                                />
                                             </div>
                                         );
                                     })}
@@ -787,6 +825,20 @@ export default function MataPelajaranPage({
                             );
                         }
                     }}
+                />
+
+                <ExportCsvDialog
+                    open={exportOpen}
+                    onOpenChange={setExportOpen}
+                    type="subjects"
+                    title="Export Mata Pelajaran (Async Job)"
+                    description="Export data mata pelajaran ke Excel (.xlsx) atau CSV secara asynchronous melalui Laravel Queue Job. Filter yang dipilih akan direkam di riwayat export."
+                    statusOptions={['Aktif', 'Nonaktif']}
+                    schools={schools.map((s) => ({
+                        id: s.id,
+                        label: `${s.level} — ${s.name}`,
+                    }))}
+                    searchPlaceholder="Cari kode / nama mapel..."
                 />
             </div>
         </>

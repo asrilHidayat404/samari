@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Academic;
 
 use App\Enums\UserRole;
+use App\Http\Controllers\Concerns\PaginatesIndexTable;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Academic\ScheduleRequest;
 use App\Models\AcademicYear;
@@ -22,6 +23,8 @@ use Inertia\Response;
 
 class ScheduleController extends Controller
 {
+    use PaginatesIndexTable;
+
     public function __construct(private readonly AuthorizationService $auth) {}
 
     public function index(Request $request): Response
@@ -84,7 +87,42 @@ class ScheduleController extends Controller
             $schedulesQuery->where('school_id', $scopedSchoolId);
         }
 
-        $schedules = $schedulesQuery->get()->map(fn (Schedule $item): array => [
+        $search = $this->tableSearch($request);
+        $dayFilter = (string) $request->query('day_of_week', '');
+        $classIdFilter = $request->integer('class_id');
+        $sort = (string) $request->query('sort', '');
+        $direction = $this->tableDirection($request);
+
+        if (in_array($dayFilter, ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'], true)) {
+            $schedulesQuery->where('schedules.day_of_week', $dayFilter);
+        }
+
+        if ($classIdFilter > 0) {
+            $schedulesQuery->where('schedules.school_class_id', $classIdFilter);
+        }
+
+        if ($search !== '') {
+            $schedulesQuery->where(function ($w) use ($search): void {
+                $w->where('schedules.room_name', 'like', "%{$search}%")
+                    ->orWhere('schedules.period_label', 'like', "%{$search}%")
+                    ->orWhereHas('subject', fn ($s) => $s->where('name', 'like', "%{$search}%")->orWhere('code', 'like', "%{$search}%"))
+                    ->orWhereHas('teacher', fn ($t) => $t->where('name', 'like', "%{$search}%"))
+                    ->orWhereHas('schoolClass', fn ($c) => $c->where('name', 'like', "%{$search}%"))
+                    ->orWhereHas('school', fn ($s) => $s->where('name', 'like', "%{$search}%"));
+            });
+        }
+
+        if ($sort === 'subject_name') {
+            $schedulesQuery->leftJoin('subjects', 'subjects.id', '=', 'schedules.subject_id')
+                ->orderBy('subjects.name', $direction)
+                ->select('schedules.*');
+        } elseif ($sort === 'start_time') {
+            $schedulesQuery->orderBy('schedules.start_time', $direction);
+        }
+
+        $paginator = $schedulesQuery->paginate($this->tablePerPage($request));
+
+        $schedules = $paginator->through(fn (Schedule $item): array => [
             'id' => $item->id,
             'school_id' => $item->school_id,
             'school_name' => $item->school->name,
@@ -105,30 +143,35 @@ class ScheduleController extends Controller
             'start_time' => substr($item->start_time, 0, 5),
             'end_time' => substr($item->end_time, 0, 5),
             'room_name' => $item->room_name,
-        ]);
+        ])->items();
 
         $schools = School::query()
             ->when($scopedSchoolId !== null, fn ($q) => $q->whereKey($scopedSchoolId))
             ->orderBy('name')
+            ->limit(250)
             ->get(['id', 'name', 'level']);
 
         $classes = SchoolClass::query()
             ->when($scopedSchoolId !== null, fn ($q) => $q->where('school_id', $scopedSchoolId))
             ->orderBy('name')
+            ->limit(250)
             ->get(['id', 'school_id', 'name', 'grade_level']);
 
         $subjects = Subject::query()
             ->when($scopedSchoolId !== null, fn ($q) => $q->where('school_id', $scopedSchoolId))
             ->orderBy('name')
+            ->limit(250)
             ->get(['id', 'school_id', 'code', 'name']);
 
         $teachers = Teacher::query()
             ->when($scopedSchoolId !== null, fn ($q) => $q->where('school_id', $scopedSchoolId))
             ->orderBy('name')
+            ->limit(250)
             ->get(['id', 'school_id', 'name']);
 
         $academicYears = AcademicYear::query()
             ->orderByDesc('start_date')
+            ->limit(250)
             ->get(['id', 'name', 'semester', 'status'])
             ->map(fn (AcademicYear $year): array => [
                 'id' => $year->id,
@@ -142,6 +185,7 @@ class ScheduleController extends Controller
             : DB::table('class_subject')
                 ->whereIn('school_class_id', $classIds)
                 ->whereNotNull('teacher_id')
+                ->limit(2000)
                 ->get(['school_class_id', 'subject_id', 'teacher_id'])
                 ->map(fn (object $row): array => [
                     'school_class_id' => (int) $row->school_class_id,
@@ -153,6 +197,8 @@ class ScheduleController extends Controller
 
         return Inertia::render('academic/schedules', [
             'schedules' => $schedules,
+            'pagination' => $this->tablePagination($paginator),
+            'tableState' => $this->tableState($request, ['day_of_week', 'class_id']),
             'schools' => $schools,
             'classes' => $classes,
             'subjects' => $subjects,

@@ -6,6 +6,7 @@ use App\Http\Requests\PublicAdmissionStoreRequest;
 use App\Models\AdmissionApplicant;
 use App\Models\AdmissionPeriod;
 use App\Models\School;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -14,12 +15,39 @@ use Inertia\Response;
 
 class PublicAdmissionController extends Controller
 {
+    public function schoolOptions(Request $request): JsonResponse
+    {
+        $search = trim((string) $request->query('search', ''));
+
+        $options = School::query()
+            ->where('status', 'Aktif')
+            ->when($search !== '', fn ($q) => $q->where(function ($w) use ($search): void {
+                $w->where('name', 'like', "%{$search}%")
+                    ->orWhere('nsm', 'like', "%{$search}%")
+                    ->orWhere('level', 'like', "%{$search}%");
+
+                if (is_numeric($search)) {
+                    $w->orWhere('id', (int) $search);
+                }
+            }))
+            ->orderBy('name')
+            ->limit(50)
+            ->get(['id', 'name', 'level'])
+            ->map(fn (School $school): array => [
+                'value' => (string) $school->id,
+                'label' => "{$school->name} ({$school->level})",
+            ]);
+
+        return response()->json($options);
+    }
+
     public function index(Request $request): Response
     {
         $openPeriods = AdmissionPeriod::open()
             ->with('academicYear:id,name,semester')
             ->withCount('applicants')
             ->orderBy('start_date')
+            ->limit(250)
             ->get()
             ->map(fn (AdmissionPeriod $period): array => [
                 'id' => $period->id,
@@ -40,6 +68,7 @@ class PublicAdmissionController extends Controller
 
         $schools = School::query()
             ->orderBy('name')
+            ->limit(250)
             ->get(['id', 'name', 'level']);
 
         $lookupResult = null;

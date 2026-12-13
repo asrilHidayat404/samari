@@ -3,6 +3,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import {
     CalendarRange,
     CheckCircle2,
+    Download,
     MoreHorizontal,
     Pencil,
     Plus,
@@ -12,6 +13,7 @@ import { useState } from 'react';
 import AcademicYearController from '@/actions/App/Http/Controllers/Master/AcademicYearController';
 import { ConfirmDeleteDialog } from '@/components/confirm-delete-dialog';
 import { DataTable, DataTableColumnHeader } from '@/components/data-table';
+import { ExportCsvDialog } from '@/components/export-csv-dialog';
 import InputError from '@/components/input-error';
 import { PageHeader } from '@/components/page-header';
 import { Badge } from '@/components/ui/badge';
@@ -41,6 +43,8 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select';
+import { useServerTable } from '@/hooks/use-server-table';
+import type { TablePagination, TableState } from '@/types/school';
 
 type AcademicYearItem = {
     id: number;
@@ -56,10 +60,20 @@ type AcademicYearItem = {
 
 type Props = {
     academicYears: AcademicYearItem[];
+    pagination: TablePagination;
+    tableState: TableState;
 };
 
-export default function TahunAjaranPage({ academicYears }: Props) {
+export default function TahunAjaranPage({
+    academicYears,
+    pagination,
+    tableState,
+}: Props) {
+    const { isLoading, applyServerTableState } = useServerTable({
+        only: ['academicYears', 'pagination', 'tableState'],
+    });
     const [formOpen, setFormOpen] = useState(false);
+    const [exportOpen, setExportOpen] = useState(false);
     const [editing, setEditing] = useState<AcademicYearItem | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<AcademicYearItem | null>(
         null,
@@ -79,7 +93,7 @@ export default function TahunAjaranPage({ academicYears }: Props) {
         setEditing(null);
         form.clearErrors();
         form.setData({
-            code: `TA-${new Date().getFullYear()}-${academicYears.length + 1}`,
+            code: `TA-${new Date().getFullYear()}-${pagination.total + 1}`,
             name: '2026/2027',
             semester: 'Ganjil',
             start_date: '2026-07-13',
@@ -244,10 +258,20 @@ export default function TahunAjaranPage({ academicYears }: Props) {
                     description="Kelola kalender tahun ajaran aktif, semester berjalan, dan induk periode pendaftaran PPDB."
                     badge="Master Akademik"
                     actions={
-                        <Button onClick={openCreate}>
-                            <Plus className="size-4" />
-                            <span>Tambah Tahun Ajaran</span>
-                        </Button>
+                        <>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => setExportOpen(true)}
+                            >
+                                <Download className="size-4" />
+                                <span>Export</span>
+                            </Button>
+                            <Button onClick={openCreate}>
+                                <Plus className="size-4" />
+                                <span>Tambah Tahun Ajaran</span>
+                            </Button>
+                        </>
                     }
                 />
 
@@ -255,6 +279,24 @@ export default function TahunAjaranPage({ academicYears }: Props) {
                     columns={columns}
                     data={academicYears}
                     searchPlaceholder="Cari kode, tahun ajaran, atau kurikulum..."
+                    serverPagination={{
+                        page: pagination.current_page,
+                        perPage: pagination.per_page,
+                        total: pagination.total,
+                        lastPage: pagination.last_page,
+                    }}
+                    serverInitialState={{
+                        search: tableState.search ?? undefined,
+                        sort: tableState.sort ?? undefined,
+                        direction: tableState.direction ?? undefined,
+                        filters: {
+                            status: tableState.status
+                                ? String(tableState.status)
+                                : undefined,
+                        },
+                    }}
+                    onServerStateChange={applyServerTableState}
+                    isLoading={isLoading}
                     filters={[
                         {
                             columnId: 'status',
@@ -465,6 +507,16 @@ export default function TahunAjaranPage({ academicYears }: Props) {
                             );
                         }
                     }}
+                />
+
+                <ExportCsvDialog
+                    open={exportOpen}
+                    onOpenChange={setExportOpen}
+                    type="academic_years"
+                    title="Export Tahun Ajaran (Async Job)"
+                    description="Export data tahun ajaran ke Excel (.xlsx) atau CSV secara asynchronous melalui Laravel Queue Job. Filter yang dipilih akan direkam di riwayat export."
+                    statusOptions={['Aktif', 'Akan Datang', 'Selesai']}
+                    searchPlaceholder="Cari kode / nama tahun ajaran..."
                 />
             </div>
         </>

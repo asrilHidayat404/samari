@@ -1,0 +1,103 @@
+.driver-popover.samari-tour-popover {
+    font-family: inherit;
+    background-color: var(--color-popover);
+    color: var(--color-popover-foreground);
+    border: 1px solid var(--color-border);
+    border-radius: 0.75rem;
+    max-width: 320px;
+}
+
+.samari-tour-popover .driver-popover-title {
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.samari-tour-popover .driver-popover-description {
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--color-muted-foreground);
+}
+
+.samari-tour-popover .driver-popover-progress-text {
+    color: var(--color-muted-foreground);
+    font-size: 12px;
+}
+
+.samari-tour-popover .driver-popover-next-btn {
+    background-color: #1e9e44;
+    color: #fff;
+    text-shadow: none;
+    border-radius: 0.5rem;
+    padding: 6px 14px;
+    font-size: 13px;
+}
+
+.samari-tour-popover .driver-popover-next-btn:hover {
+    background-color: #178a3a;
+    color: #fff;
+}
+
+.samari-tour-popover .driver-popover-prev-btn {
+    border-radius: 0.5rem;
+    padding: 6px 14px;
+    font-size: 13px;
+    color: var(--color-foreground);
+    border-color: var(--color-border);
+}
+
+.samari-tour-popover .driver-popover-close-btn {
+    color: var(--color-muted-foreground);
+}
+
+.driver-popover.samari-tour-popover .driver-popover-title {
+    color: var(--color-popover-foreground);
+}
+
+.driver-popover.samari-tour-popover .driver-popover-footer-btn {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    border-color: var(--color-border);
+}
+
+.driver-popover.samari-tour-popover .driver-popover-footer-btn:hover,
+.driver-popover.samari-tour-popover .driver-popover-footer-btn:focus-visible {
+    background-color: var(--color-accent, var(--color-muted));
+    color: var(--color-accent-foreground, var(--color-foreground));
+}
+
+.driver-popover.samari-tour-popover .driver-popover-next-btn {
+    background-color: #1e9e44;
+    border-color: #1e9e44;
+    color: #fff;
+}
+
+.driver-popover.samari-tour-popover .driver-popover-next-btn:hover,
+.driver-popover.samari-tour-popover .driver-popover-next-btn:focus-visible {
+    background-color: #178a3a;
+    color: #fff;
+}
+
+.driver-popover.samari-tour-popover .driver-popover-close-btn:hover,
+.driver-popover.samari-tour-popover .driver-popover-close-btn:focus-visible {
+    color: var(--color-foreground);
+}
+
+.driver-popover.samari-tour-popover .driver-popover-arrow-side-left {
+    border-left-color: var(--color-popover);
+}
+
+.driver-popover.samari-tour-popover .driver-popover-arrow-side-right {
+    border-right-color: var(--color-popover);
+}
+
+.driver-popover.samari-tour-popover .driver-popover-arrow-side-top {
+    border-top-color: var(--color-popover);
+}
+
+.driver-popover.samari-tour-popover .driver-popover-arrow-side-bottom {
+    border-bottom-color: var(--color-popover);
+}
+
+.dark .driver-popover.samari-tour-popover {
+    box-shadow: 0 1px 12px rgb(0 0 0 / 0.55);
+}

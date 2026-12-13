@@ -1,4 +1,4 @@
-import { Head, router, useForm } from '@inertiajs/react';
+import { Head, router, useForm, usePage } from '@inertiajs/react';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
     CalendarClock,
@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import ScheduleController from '@/actions/App/Http/Controllers/Academic/ScheduleController';
+import { AsyncSelect, fetchOptionList } from '@/components/async-select';
 import { ConfirmDeleteDialog } from '@/components/confirm-delete-dialog';
 import { DataTable, DataTableColumnHeader } from '@/components/data-table';
 import InputError from '@/components/input-error';
@@ -42,6 +43,8 @@ import {
 } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { usePermission } from '@/hooks/use-permission';
+import { useServerTable } from '@/hooks/use-server-table';
+import type { TablePagination, TableState } from '@/types/school';
 
 type DayOfWeek = 'Senin' | 'Selasa' | 'Rabu' | 'Kamis' | 'Jumat' | 'Sabtu';
 
@@ -106,6 +109,8 @@ type ClassSubjectTeacher = {
 
 type Props = {
     schedules: ScheduleRow[];
+    pagination: TablePagination;
+    tableState: TableState;
     schools: SchoolOption[];
     classes: ClassOption[];
     subjects: SubjectOption[];
@@ -125,6 +130,8 @@ const days: DayOfWeek[] = [
 
 export default function JadwalPage({
     schedules,
+    pagination,
+    tableState,
     schools,
     classes,
     subjects,
@@ -133,9 +140,44 @@ export default function JadwalPage({
     classSubjectTeachers,
 }: Props) {
     const { can } = usePermission();
+    const page = usePage();
     const canManage = can('schedules.manage');
+    const { isLoading, applyServerTableState } = useServerTable({
+        only: ['schedules', 'pagination', 'tableState'],
+        filterParams: { class_name: 'class_id' },
+    });
 
-    const [activeDay, setActiveDay] = useState<'Semua' | DayOfWeek>('Semua');
+    const initialDay = tableState.day_of_week;
+    const [activeDay, setActiveDay] = useState<'Semua' | DayOfWeek>(
+        initialDay && days.includes(initialDay as DayOfWeek)
+            ? (initialDay as DayOfWeek)
+            : 'Semua',
+    );
+    const [dayLoading, setDayLoading] = useState(false);
+
+    const changeDay = (day: 'Semua' | DayOfWeek) => {
+        setActiveDay(day);
+        setDayLoading(true);
+        router.get(
+            page.url.split('?')[0] ?? page.url,
+            {
+                page: 1,
+                per_page: tableState.per_page ?? 10,
+                search: tableState.search ?? undefined,
+                sort: tableState.sort ?? undefined,
+                direction: tableState.direction ?? undefined,
+                day_of_week: day === 'Semua' ? undefined : day,
+                class_id: tableState.class_id ?? undefined,
+            },
+            {
+                preserveState: true,
+                preserveScroll: true,
+                replace: true,
+                only: ['schedules', 'pagination', 'tableState'],
+                onFinish: () => setDayLoading(false),
+            },
+        );
+    };
     const [formOpen, setFormOpen] = useState(false);
     const [editing, setEditing] = useState<ScheduleRow | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<ScheduleRow | null>(null);
@@ -246,14 +288,10 @@ export default function JadwalPage({
         }
     };
 
-    const filteredData =
-        activeDay === 'Semua'
-            ? schedules
-            : schedules.filter((r) => r.day_of_week === activeDay);
-
-    const uniqueClasses = Array.from(
-        new Set(schedules.map((r) => r.class_name)),
-    ).map((k) => ({ label: k, value: k }));
+    const uniqueClasses = classes.map((c) => ({
+        label: c.name,
+        value: String(c.id),
+    }));
 
     const columns: ColumnDef<ScheduleRow>[] = [
         {
@@ -401,9 +439,7 @@ export default function JadwalPage({
 
                 <Tabs
                     value={activeDay}
-                    onValueChange={(v) =>
-                        setActiveDay(v as 'Semua' | DayOfWeek)
-                    }
+                    onValueChange={(v) => changeDay(v as 'Semua' | DayOfWeek)}
                     className="space-y-4"
                 >
                     <TabsList>
@@ -417,9 +453,31 @@ export default function JadwalPage({
 
                     <TabsContent value={activeDay} className="mt-0">
                         <DataTable
+                            key={activeDay}
                             columns={columns}
-                            data={filteredData}
+                            data={schedules}
                             searchPlaceholder="Cari mapel, guru, kelas, atau ruangan..."
+                            serverPagination={{
+                                page: pagination.current_page,
+                                perPage: pagination.per_page,
+                                total: pagination.total,
+                                lastPage: pagination.last_page,
+                            }}
+                            serverInitialState={{
+                                search: tableState.search ?? undefined,
+                                sort: tableState.sort ?? undefined,
+                                direction: tableState.direction ?? undefined,
+                                filters: {
+                                    class_name: tableState.class_id
+                                        ? String(tableState.class_id)
+                                        : undefined,
+                                    day_of_week: tableState.day_of_week
+                                        ? String(tableState.day_of_week)
+                                        : undefined,
+                                },
+                            }}
+                            onServerStateChange={applyServerTableState}
+                            isLoading={isLoading || dayLoading}
                             filters={[
                                 {
                                     columnId: 'class_name',
@@ -448,9 +506,9 @@ export default function JadwalPage({
                             <div className="grid gap-4 sm:grid-cols-2">
                                 <div className="space-y-1.5 sm:col-span-2">
                                     <Label>Unit Madrasah</Label>
-                                    <Select
+                                    <AsyncSelect
                                         value={form.data.school_id}
-                                        onValueChange={(val) => {
+                                        onChange={(val) => {
                                             const c = classes.find(
                                                 (x) =>
                                                     String(x.school_id) === val,
@@ -475,21 +533,18 @@ export default function JadwalPage({
                                                     (t ? String(t.id) : ''),
                                             });
                                         }}
-                                    >
-                                        <SelectTrigger className="w-full">
-                                            <SelectValue placeholder="Pilih madrasah" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {schools.map((s) => (
-                                                <SelectItem
-                                                    key={s.id}
-                                                    value={String(s.id)}
-                                                >
-                                                    {s.name} ({s.level})
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
+                                        placeholder="Pilih madrasah"
+                                        initialOptions={schools.map((s) => ({
+                                            value: String(s.id),
+                                            label: `${s.level} — ${s.name}`,
+                                        }))}
+                                        loadOptions={(search) =>
+                                            fetchOptionList(
+                                                '/master/options/schools',
+                                                { search },
+                                            )
+                                        }
+                                    />
                                     <InputError
                                         message={form.errors.school_id}
                                     />
@@ -582,9 +637,9 @@ export default function JadwalPage({
 
                                 <div className="space-y-1.5">
                                     <Label>Kelas</Label>
-                                    <Select
+                                    <AsyncSelect
                                         value={form.data.school_class_id}
-                                        onValueChange={(val) => {
+                                        onChange={(val) => {
                                             const suggested = suggestTeacher(
                                                 val,
                                                 form.data.subject_id,
@@ -597,22 +652,25 @@ export default function JadwalPage({
                                                     form.data.teacher_id,
                                             });
                                         }}
-                                    >
-                                        <SelectTrigger className="w-full">
-                                            <SelectValue placeholder="Pilih kelas" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {classesInSchool.map((c) => (
-                                                <SelectItem
-                                                    key={c.id}
-                                                    value={String(c.id)}
-                                                >
-                                                    {c.name} (Tingkat{' '}
-                                                    {c.grade_level})
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
+                                        placeholder="Pilih kelas"
+                                        initialOptions={classesInSchool.map(
+                                            (c) => ({
+                                                value: String(c.id),
+                                                label: `${c.name} (Tingkat ${c.grade_level})`,
+                                            }),
+                                        )}
+                                        loadOptions={(search) =>
+                                            fetchOptionList(
+                                                '/master/options/classes',
+                                                {
+                                                    search,
+                                                    school_id:
+                                                        form.data.school_id ||
+                                                        undefined,
+                                                },
+                                            )
+                                        }
+                                    />
                                     <InputError
                                         message={form.errors.school_class_id}
                                     />
@@ -620,9 +678,9 @@ export default function JadwalPage({
 
                                 <div className="space-y-1.5">
                                     <Label>Mata Pelajaran</Label>
-                                    <Select
+                                    <AsyncSelect
                                         value={form.data.subject_id}
-                                        onValueChange={(val) => {
+                                        onChange={(val) => {
                                             const suggested = suggestTeacher(
                                                 form.data.school_class_id,
                                                 val,
@@ -635,21 +693,25 @@ export default function JadwalPage({
                                                     form.data.teacher_id,
                                             });
                                         }}
-                                    >
-                                        <SelectTrigger className="w-full">
-                                            <SelectValue placeholder="Pilih mapel" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {subjectsInSchool.map((s) => (
-                                                <SelectItem
-                                                    key={s.id}
-                                                    value={String(s.id)}
-                                                >
-                                                    {s.name} ({s.code})
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
+                                        placeholder="Pilih mapel"
+                                        initialOptions={subjectsInSchool.map(
+                                            (s) => ({
+                                                value: String(s.id),
+                                                label: `${s.code} — ${s.name}`,
+                                            }),
+                                        )}
+                                        loadOptions={(search) =>
+                                            fetchOptionList(
+                                                '/master/options/subjects',
+                                                {
+                                                    search,
+                                                    school_id:
+                                                        form.data.school_id ||
+                                                        undefined,
+                                                },
+                                            )
+                                        }
+                                    />
                                     <InputError
                                         message={form.errors.subject_id}
                                     />
@@ -657,26 +719,30 @@ export default function JadwalPage({
 
                                 <div className="space-y-1.5">
                                     <Label>Guru Pengampu</Label>
-                                    <Select
+                                    <AsyncSelect
                                         value={form.data.teacher_id}
-                                        onValueChange={(val) =>
+                                        onChange={(val) =>
                                             form.setData('teacher_id', val)
                                         }
-                                    >
-                                        <SelectTrigger className="w-full">
-                                            <SelectValue placeholder="Pilih guru" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {teachersInSchool.map((t) => (
-                                                <SelectItem
-                                                    key={t.id}
-                                                    value={String(t.id)}
-                                                >
-                                                    {t.name}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
+                                        placeholder="Pilih guru"
+                                        initialOptions={teachersInSchool.map(
+                                            (t) => ({
+                                                value: String(t.id),
+                                                label: t.name,
+                                            }),
+                                        )}
+                                        loadOptions={(search) =>
+                                            fetchOptionList(
+                                                '/master/options/teachers',
+                                                {
+                                                    search,
+                                                    school_id:
+                                                        form.data.school_id ||
+                                                        undefined,
+                                                },
+                                            )
+                                        }
+                                    />
                                     <InputError
                                         message={form.errors.teacher_id}
                                     />

@@ -1,6 +1,7 @@
 import { Head, router, useForm } from '@inertiajs/react';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
+    Download,
     MoreHorizontal,
     Pencil,
     Plus,
@@ -10,8 +11,10 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import TeacherController from '@/actions/App/Http/Controllers/Master/TeacherController';
+import { AsyncSelect, fetchOptionList } from '@/components/async-select';
 import { ConfirmDeleteDialog } from '@/components/confirm-delete-dialog';
 import { DataTable, DataTableColumnHeader } from '@/components/data-table';
+import { ExportCsvDialog } from '@/components/export-csv-dialog';
 import { ImportCsvDialog } from '@/components/import-csv-dialog';
 import InputError from '@/components/input-error';
 import { PageHeader } from '@/components/page-header';
@@ -43,24 +46,44 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
+import { useServerTable } from '@/hooks/use-server-table';
 import {
     employmentBadgeClass,
     statusBadgeClass,
     structuralRoleBadgeClass,
 } from '@/lib/school-badges';
-import type { ImportLogItem, SchoolOption, TeacherItem } from '@/types/school';
+import type {
+    ImportLogItem,
+    SchoolOption,
+    TablePagination,
+    TableState,
+    TeacherItem,
+} from '@/types/school';
 
 type Props = {
     teachers: TeacherItem[];
+    pagination: TablePagination;
+    tableState: TableState;
     schools: SchoolOption[];
     importLogs: ImportLogItem[];
 };
 
-export default function GuruPage({ teachers, schools, importLogs }: Props) {
+export default function GuruPage({
+    teachers,
+    pagination,
+    tableState,
+    schools,
+    importLogs,
+}: Props) {
     const [formOpen, setFormOpen] = useState(false);
     const [importOpen, setImportOpen] = useState(false);
+    const [exportOpen, setExportOpen] = useState(false);
     const [editing, setEditing] = useState<TeacherItem | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<TeacherItem | null>(null);
+    const { isLoading, applyServerTableState } = useServerTable({
+        only: ['teachers', 'pagination', 'tableState'],
+        filterParams: { school_name: 'school_id' },
+    });
 
     const defaultSchoolId = schools[0]?.id ? String(schools[0].id) : '';
 
@@ -260,6 +283,14 @@ export default function GuruPage({ teachers, schools, importLogs }: Props) {
                                 <span>Import Excel / CSV</span>
                             </Button>
                             <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => setExportOpen(true)}
+                            >
+                                <Download className="size-4" />
+                                <span>Export</span>
+                            </Button>
+                            <Button
                                 onClick={openCreate}
                                 disabled={schools.length === 0}
                             >
@@ -274,13 +305,34 @@ export default function GuruPage({ teachers, schools, importLogs }: Props) {
                     columns={columns}
                     data={teachers}
                     searchPlaceholder="Cari NIP/NUPTK, nama guru, mapel, madrasah..."
+                    serverPagination={{
+                        page: pagination.current_page,
+                        perPage: pagination.per_page,
+                        total: pagination.total,
+                        lastPage: pagination.last_page,
+                    }}
+                    serverInitialState={{
+                        search: tableState.search ?? undefined,
+                        sort: tableState.sort ?? undefined,
+                        direction: tableState.direction ?? undefined,
+                        filters: {
+                            school_name: tableState.school_id
+                                ? String(tableState.school_id)
+                                : undefined,
+                            employment_status: tableState.employment_status
+                                ? String(tableState.employment_status)
+                                : undefined,
+                        },
+                    }}
+                    onServerStateChange={applyServerTableState}
+                    isLoading={isLoading}
                     filters={[
                         {
                             columnId: 'school_name',
                             label: 'Madrasah',
                             options: schools.map((s) => ({
                                 label: s.name,
-                                value: s.name,
+                                value: String(s.id),
                             })),
                         },
                         {
@@ -313,26 +365,23 @@ export default function GuruPage({ teachers, schools, importLogs }: Props) {
                             <div className="grid gap-4 sm:grid-cols-2">
                                 <div className="space-y-1.5 sm:col-span-2">
                                     <Label>Madrasah</Label>
-                                    <Select
+                                    <AsyncSelect
                                         value={form.data.school_id}
-                                        onValueChange={(val) =>
+                                        onChange={(val) =>
                                             form.setData('school_id', val)
                                         }
-                                    >
-                                        <SelectTrigger className="w-full">
-                                            <SelectValue placeholder="Pilih madrasah" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {schools.map((s) => (
-                                                <SelectItem
-                                                    key={s.id}
-                                                    value={String(s.id)}
-                                                >
-                                                    {s.level} — {s.name}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
+                                        placeholder="Pilih madrasah"
+                                        initialOptions={schools.map((s) => ({
+                                            value: String(s.id),
+                                            label: `${s.level} — ${s.name}`,
+                                        }))}
+                                        loadOptions={(search) =>
+                                            fetchOptionList(
+                                                '/master/options/schools',
+                                                { search },
+                                            )
+                                        }
+                                    />
                                     <InputError
                                         message={form.errors.school_id}
                                     />
@@ -543,6 +592,21 @@ export default function GuruPage({ teachers, schools, importLogs }: Props) {
                     ]}
                     initialLogs={importLogs}
                     reloadPropKey="teachers"
+                />
+
+                <ExportCsvDialog
+                    open={exportOpen}
+                    onOpenChange={setExportOpen}
+                    type="teachers"
+                    title="Export Data Guru (Async Job)"
+                    description="Export data guru ke Excel (.xlsx) atau CSV secara asynchronous melalui Laravel Queue Job. Filter yang dipilih akan direkam di riwayat export."
+                    statusOptions={['Aktif', 'Cuti', 'Nonaktif']}
+                    showGender
+                    schools={schools.map((s) => ({
+                        id: s.id,
+                        label: `${s.level} — ${s.name}`,
+                    }))}
+                    searchPlaceholder="Cari nama, NIP/NUPTK, email..."
                 />
 
                 <ConfirmDeleteDialog

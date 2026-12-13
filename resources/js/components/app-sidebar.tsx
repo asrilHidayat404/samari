@@ -1,17 +1,27 @@
-import { Link } from '@inertiajs/react';
+import { Link, usePage } from '@inertiajs/react';
 import {
+    BarChart3,
+    Bell,
     BookOpen,
     Briefcase,
     Building2,
+    Bus,
     CalendarClock,
+    CalendarDays,
     CalendarRange,
     ClipboardCheck,
+    ClipboardList,
+    Compass,
     DoorOpen,
     FileText,
     GraduationCap,
     LayoutGrid,
+    Library,
+    Monitor,
+    Package,
     School,
     ShieldCheck,
+    Trophy,
     User,
     UserCheck,
     UserCog,
@@ -20,11 +30,13 @@ import {
     Wallet,
 } from 'lucide-react';
 import AppLogo from '@/components/app-logo';
+import { startAppTour } from '@/components/app-tour';
 import { NavMain } from '@/components/nav-main';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import {
     Sidebar,
     SidebarContent,
+    SidebarFooter,
     SidebarHeader,
     SidebarMenu,
     SidebarMenuButton,
@@ -32,7 +44,7 @@ import {
 } from '@/components/ui/sidebar';
 import { usePermission } from '@/hooks/use-permission';
 import { dashboard } from '@/routes';
-import type { NavGroup } from '@/types';
+import type { Auth, NavGroup } from '@/types';
 
 const navGroups: NavGroup[] = [
     {
@@ -65,6 +77,7 @@ const navGroups: NavGroup[] = [
     },
     {
         label: 'Data Master',
+        tourId: 'master',
         items: [
             {
                 title: 'Madrasah',
@@ -130,6 +143,7 @@ const navGroups: NavGroup[] = [
     },
     {
         label: 'Akademik',
+        tourId: 'academic',
         items: [
             {
                 title: 'Jadwal Pelajaran',
@@ -141,6 +155,7 @@ const navGroups: NavGroup[] = [
     },
     {
         label: 'Administrasi Sekolah',
+        tourId: 'administration',
         items: [
             {
                 title: 'Pendaftaran',
@@ -169,10 +184,79 @@ const navGroups: NavGroup[] = [
             },
         ],
     },
+    {
+        label: 'Pengembangan Berikutnya',
+        items: [
+            {
+                title: 'Nilai & Rapor',
+                icon: ClipboardList,
+                href: '#',
+                badge: 'Next',
+                disabled: true,
+            },
+            {
+                title: 'Kalender & Agenda',
+                icon: CalendarDays,
+                href: '#',
+                badge: 'Next',
+                disabled: true,
+            },
+            {
+                title: 'LMS & E-Learning',
+                icon: Monitor,
+                href: '#',
+                badge: 'Next',
+                disabled: true,
+            },
+            {
+                title: 'Perpustakaan',
+                icon: Library,
+                href: '#',
+                badge: 'Next',
+                disabled: true,
+            },
+            {
+                title: 'Ekstrakurikuler & Prestasi',
+                icon: Trophy,
+                href: '#',
+                badge: 'Next',
+                disabled: true,
+            },
+            {
+                title: 'Inventaris & Aset',
+                icon: Package,
+                href: '#',
+                badge: 'Next',
+                disabled: true,
+            },
+            {
+                title: 'Transportasi',
+                icon: Bus,
+                href: '#',
+                badge: 'Next',
+                disabled: true,
+            },
+            {
+                title: 'Notifikasi & Pengumuman',
+                icon: Bell,
+                href: '#',
+                badge: 'Next',
+                disabled: true,
+            },
+            {
+                title: 'Laporan & Analitik',
+                icon: BarChart3,
+                href: '#',
+                badge: 'Next',
+                disabled: true,
+            },
+        ],
+    },
 ];
 
 export function AppSidebar() {
     const { can, hasRole } = usePermission();
+    const { auth } = usePage<{ auth: Auth }>().props;
     const isStudent = hasRole('student');
 
     const visibleGroups = navGroups
@@ -183,13 +267,17 @@ export function AppSidebar() {
                 if (item.permission === 'student_portal.view' && !isStudent) {
                     return false;
                 }
+                // Roadmap (disabled) menus are for staff/admin only
+                if (item.disabled && isStudent) {
+                    return false;
+                }
                 return !item.permission || can(item.permission);
             }),
         }))
         .filter((group) => group.items.length > 0);
 
     return (
-        <Sidebar collapsible="icon" variant="inset">
+        <Sidebar collapsible="icon" variant="floating">
             <SidebarHeader>
                 <SidebarMenu>
                     <SidebarMenuItem>
@@ -202,11 +290,26 @@ export function AppSidebar() {
                 </SidebarMenu>
             </SidebarHeader>
 
-            <SidebarContent className="overflow-hidden">
+            <SidebarContent className="overflow-hidden" data-tour="app-sidebar">
                 <ScrollArea className="h-full">
                     <NavMain groups={visibleGroups} />
                 </ScrollArea>
             </SidebarContent>
+
+            <SidebarFooter>
+                <SidebarMenu>
+                    <SidebarMenuItem>
+                        <SidebarMenuButton
+                            tooltip={{ children: 'Putar Tur Aplikasi' }}
+                            data-tour="tour-replay"
+                            onClick={() => startAppTour(auth.user?.id ?? null)}
+                        >
+                            <Compass />
+                            <span>Putar Tur</span>
+                        </SidebarMenuButton>
+                    </SidebarMenuItem>
+                </SidebarMenu>
+            </SidebarFooter>
         </Sidebar>
     );
 }

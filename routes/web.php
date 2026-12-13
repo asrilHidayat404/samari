@@ -6,7 +6,9 @@ use App\Http\Controllers\Administration\AdmissionPeriodController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\ImpersonationController;
 use App\Http\Controllers\Master\AcademicYearController;
+use App\Http\Controllers\Master\MasterExportController;
 use App\Http\Controllers\Master\MasterImportController;
+use App\Http\Controllers\Master\MasterOptionsController;
 use App\Http\Controllers\Master\SchoolClassController;
 use App\Http\Controllers\Master\SchoolController;
 use App\Http\Controllers\Master\StaffMemberController;
@@ -21,10 +23,18 @@ use Illuminate\Support\Facades\Route;
 
 Route::inertia('/', 'welcome')->name('home');
 Route::get('ppdb', [PublicAdmissionController::class, 'index'])->name('ppdb.public.index');
+Route::get('ppdb/schools', [PublicAdmissionController::class, 'schoolOptions'])->name('ppdb.public.schools');
 Route::post('ppdb', [PublicAdmissionController::class, 'store'])->name('ppdb.public.store');
 
 Route::middleware(['auth'])->group(function () {
     Route::get('dashboard', DashboardController::class)->name('dashboard');
+    Route::get('master/options/schools', [MasterOptionsController::class, 'schools'])->name('master.options.schools');
+    Route::get('master/options/classes', [MasterOptionsController::class, 'classes'])->name('master.options.classes');
+    Route::get('master/options/teachers', [MasterOptionsController::class, 'teachers'])->name('master.options.teachers');
+    Route::get('master/options/staff', [MasterOptionsController::class, 'staff'])->name('master.options.staff');
+    Route::get('master/options/subjects', [MasterOptionsController::class, 'subjects'])->name('master.options.subjects');
+    Route::get('master/options/students', [MasterOptionsController::class, 'students'])->name('master.options.students');
+    Route::get('master/options/parents', [MasterOptionsController::class, 'parents'])->name('master.options.parents');
     Route::get('impersonate/users', [ImpersonationController::class, 'users'])->name('impersonate.users');
     Route::post('impersonate/leave', [ImpersonationController::class, 'leave'])->name('impersonate.leave');
 
@@ -133,6 +143,17 @@ Route::middleware(['auth'])->group(function () {
             ->name('import.errors');
         Route::get('import/logs/{importLog}/original', [MasterImportController::class, 'downloadOriginal'])
             ->name('import.original');
+        Route::post('import/logs/{importLog}/cancel', [MasterImportController::class, 'cancel'])
+            ->name('import.cancel');
+
+        Route::post('export', [MasterExportController::class, 'store'])
+            ->name('export.store');
+        Route::get('export/{type}/status', [MasterExportController::class, 'status'])
+            ->name('export.status');
+        Route::get('export/logs/{exportLog}/download', [MasterExportController::class, 'download'])
+            ->name('export.download');
+        Route::post('export/logs/{exportLog}/cancel', [MasterExportController::class, 'cancel'])
+            ->name('export.cancel');
 
         Route::get('tahun-ajaran', [AcademicYearController::class, 'index'])
             ->middleware('can:academic_years.manage')

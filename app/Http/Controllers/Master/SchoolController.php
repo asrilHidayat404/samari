@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Master;
 
+use App\Http\Controllers\Concerns\PaginatesIndexTable;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Master\AssignHeadmasterRequest;
 use App\Http\Requests\Master\SchoolRequest;
@@ -16,6 +17,8 @@ use Inertia\Response;
 
 class SchoolController extends Controller
 {
+    use PaginatesIndexTable;
+
     public function __construct(private readonly AuthorizationService $auth) {}
 
     public function index(Request $request): Response
@@ -26,32 +29,51 @@ class SchoolController extends Controller
         $user = $request->user();
         $scopedSchoolId = $this->auth->resolvedSchoolId($user);
 
-        $schools = School::query()
+        $search = $this->tableSearch($request);
+        $levelFilter = (string) $request->query('level', '');
+        $statusFilter = (string) $request->query('status', '');
+        $sort = (string) $request->query('sort', '');
+        $direction = $this->tableDirection($request);
+
+        $paginator = School::query()
             ->when($scopedSchoolId !== null, fn ($q) => $q->where('id', $scopedSchoolId))
+            ->when($levelFilter !== '', fn ($q) => $q->where('level', $levelFilter))
+            ->when($statusFilter !== '', fn ($q) => $q->where('status', $statusFilter))
+            ->when($search !== '', fn ($q) => $q->where(function ($w) use ($search): void {
+                $w->where('nsm', 'like', "%{$search}%")
+                    ->orWhere('npsn', 'like', "%{$search}%")
+                    ->orWhere('name', 'like', "%{$search}%")
+                    ->orWhere('email', 'like', "%{$search}%")
+                    ->orWhere('phone', 'like', "%{$search}%")
+                    ->orWhereHas('headmaster', fn ($t) => $t->where('name', 'like', "%{$search}%"));
+            }))
+            ->when(in_array($sort, ['nsm', 'name'], true), fn ($q) => $q->orderBy($sort, $direction), fn ($q) => $q->latest('id'))
             ->with('headmaster:id,name,nip_nuptk')
             ->withCount(['classes', 'teachers', 'staffMembers', 'students'])
-            ->latest('id')
-            ->get()
-            ->map(fn (School $school): array => [
-                'id' => $school->id,
-                'nsm' => $school->nsm,
-                'npsn' => $school->npsn,
-                'name' => $school->name,
-                'level' => $school->level,
-                'headmaster_teacher_id' => $school->headmaster_teacher_id,
-                'headmaster_name' => $school->headmaster?->name,
-                'phone' => $school->phone,
-                'email' => $school->email,
-                'address' => $school->address,
-                'status' => $school->status,
-                'classes_count' => (int) ($school->classes_count ?? 0),
-                'teachers_count' => (int) ($school->teachers_count ?? 0),
-                'staff_members_count' => (int) ($school->staff_members_count ?? 0),
-                'students_count' => (int) ($school->students_count ?? 0),
-            ]);
+            ->paginate($this->tablePerPage($request));
+
+        $schools = $paginator->through(fn (School $school): array => [
+            'id' => $school->id,
+            'nsm' => $school->nsm,
+            'npsn' => $school->npsn,
+            'name' => $school->name,
+            'level' => $school->level,
+            'headmaster_teacher_id' => $school->headmaster_teacher_id,
+            'headmaster_name' => $school->headmaster?->name,
+            'phone' => $school->phone,
+            'email' => $school->email,
+            'address' => $school->address,
+            'status' => $school->status,
+            'classes_count' => (int) ($school->classes_count ?? 0),
+            'teachers_count' => (int) ($school->teachers_count ?? 0),
+            'staff_members_count' => (int) ($school->staff_members_count ?? 0),
+            'students_count' => (int) ($school->students_count ?? 0),
+        ])->items();
 
         return Inertia::render('master/schools', [
             'schools' => $schools,
+            'pagination' => $this->tablePagination($paginator),
+            'tableState' => $this->tableState($request, ['level', 'status']),
         ]);
     }
 

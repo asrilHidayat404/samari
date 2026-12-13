@@ -67,9 +67,19 @@ test('dashboard provides both informative stats and matrix breakdown props', fun
         ->assertInertia(fn (Assert $page) => $page
             ->component('dashboard')
             ->has('stats.schools_count')
-            ->has('schools', 1)
-            ->has('matrix.governance.schools_total')
-            ->has('matrix.student_gender', 2)
-            ->has('matrix.student_status', 4)
-            ->has('matrix.employment_breakdown', 4));
+            ->missing('schools')
+            ->missing('recentStudents')
+            ->missing('matrix')
+            ->loadDeferredProps('dashboard', fn (Assert $deferred) => $deferred
+                ->has('schools', 1)
+                ->has('recentStudents')
+                ->has('matrix.governance.schools_total')
+                ->has('matrix.student_gender', 2)
+                ->has('matrix.student_status', 4)
+                ->has('matrix.employment_breakdown', 4)
+                ->has('matrix.schedule_by_day', 6)
+                ->has('matrix.applicant_monthly', 6)
+                ->has('matrix.applicant_status', 5)
+                ->has('matrix.ppdb_funnel', 4)
+                ->has('matrix.sparklines.leadership', 6)));
 });

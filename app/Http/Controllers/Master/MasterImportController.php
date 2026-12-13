@@ -82,6 +82,29 @@ class MasterImportController extends Controller
         ]);
     }
 
+    public function cancel(Request $request, ImportLog $importLog): RedirectResponse
+    {
+        /** @var User|null $user */
+        $user = $request->user();
+        abort_if($user === null, 403);
+        $this->authorizeImportType($user, $importLog->type);
+
+        if ($this->auth->effectiveRole($user) !== UserRole::SUPERADMIN) {
+            abort_unless($importLog->user_id === $user->id, 403);
+        }
+
+        $cancelled = $this->importService->cancelLog($importLog);
+
+        Inertia::flash('toast', [
+            'type' => $cancelled ? 'info' : 'error',
+            'message' => $cancelled
+                ? 'Import dibatalkan. Proses yang masih berjalan akan berhenti pada batch berikutnya.'
+                : 'Import sudah selesai atau gagal sehingga tidak dapat dibatalkan.',
+        ]);
+
+        return back();
+    }
+
     public function downloadOriginal(Request $request, ImportLog $importLog): StreamedResponse
     {
         /** @var User|null $user */

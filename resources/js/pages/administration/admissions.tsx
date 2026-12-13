@@ -17,6 +17,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import AdmissionApplicantController from '@/actions/App/Http/Controllers/Administration/AdmissionApplicantController';
 import AdmissionPeriodController from '@/actions/App/Http/Controllers/Administration/AdmissionPeriodController';
+import { AsyncSelect, fetchOptionList } from '@/components/async-select';
 import { ConfirmDeleteDialog } from '@/components/confirm-delete-dialog';
 import { DataTable, DataTableColumnHeader } from '@/components/data-table';
 import InputError from '@/components/input-error';
@@ -57,6 +58,8 @@ import {
 } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
+import { useServerTable } from '@/hooks/use-server-table';
+import type { TablePagination, TableState } from '@/types/school';
 
 type ApplicantItem = {
     id: number;
@@ -132,9 +135,10 @@ type AcademicYearOption = {
     id: number;
     label: string;
 };
-
 type Props = {
     applicants: ApplicantItem[];
+    pagination: TablePagination;
+    tableState: TableState;
     periods: PeriodItem[];
     schools: SchoolOption[];
     classes: ClassOption[];
@@ -158,6 +162,8 @@ function getSelectionVariant(status: ApplicantItem['selection_status']) {
 
 export default function PpdbPage({
     applicants,
+    pagination,
+    tableState,
     periods,
     schools,
     classes,
@@ -165,6 +171,9 @@ export default function PpdbPage({
     canManagePeriods,
     publicRegistrationUrl,
 }: Props) {
+    const { isLoading, applyServerTableState } = useServerTable({
+        only: ['applicants', 'pagination', 'tableState'],
+    });
     const [activeTab, setActiveTab] = useState<'applicants' | 'periods'>(
         'applicants',
     );
@@ -1060,6 +1069,33 @@ export default function PpdbPage({
                             columns={applicantColumns}
                             data={applicants}
                             searchPlaceholder="Cari no. pendaftaran, nama calon murid, asal sekolah..."
+                            serverPagination={{
+                                page: pagination.current_page,
+                                perPage: pagination.per_page,
+                                total: pagination.total,
+                                lastPage: pagination.last_page,
+                            }}
+                            serverInitialState={{
+                                search: tableState.search ?? undefined,
+                                sort: tableState.sort ?? undefined,
+                                direction: tableState.direction ?? undefined,
+                                filters: {
+                                    administration_status:
+                                        tableState.administration_status
+                                            ? String(
+                                                  tableState.administration_status,
+                                              )
+                                            : undefined,
+                                    selection_status:
+                                        tableState.selection_status
+                                            ? String(
+                                                  tableState.selection_status,
+                                              )
+                                            : undefined,
+                                },
+                            }}
+                            onServerStateChange={applyServerTableState}
+                            isLoading={isLoading}
                             filters={[
                                 {
                                     columnId: 'administration_status',
@@ -1180,29 +1216,26 @@ export default function PpdbPage({
 
                                 <div className="space-y-1.5">
                                     <Label>Unit Madrasah Tujuan</Label>
-                                    <Select
+                                    <AsyncSelect
                                         value={applicantForm.data.school_id}
-                                        onValueChange={(val) =>
+                                        onChange={(val) =>
                                             applicantForm.setData(
                                                 'school_id',
                                                 val,
                                             )
                                         }
-                                    >
-                                        <SelectTrigger className="w-full">
-                                            <SelectValue placeholder="Pilih unit" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {schools.map((s) => (
-                                                <SelectItem
-                                                    key={s.id}
-                                                    value={String(s.id)}
-                                                >
-                                                    {s.name} ({s.level})
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
+                                        placeholder="Pilih unit"
+                                        initialOptions={schools.map((s) => ({
+                                            value: String(s.id),
+                                            label: `${s.level} — ${s.name}`,
+                                        }))}
+                                        loadOptions={(search) =>
+                                            fetchOptionList(
+                                                '/master/options/schools',
+                                                { search },
+                                            )
+                                        }
+                                    />
                                     <InputError
                                         message={applicantForm.errors.school_id}
                                     />
@@ -1576,36 +1609,37 @@ export default function PpdbPage({
                         <form onSubmit={submitPromote} className="space-y-4">
                             <div className="space-y-1.5">
                                 <Label>Penempatan Kelas Awal (Opsional)</Label>
-                                <Select
-                                    value={
-                                        promoteForm.data.school_class_id ||
-                                        'NONE'
-                                    }
-                                    onValueChange={(val) =>
+                                <AsyncSelect
+                                    value={promoteForm.data.school_class_id}
+                                    onChange={(val) =>
                                         promoteForm.setData(
                                             'school_class_id',
-                                            val === 'NONE' ? '' : val,
+                                            val,
                                         )
                                     }
-                                >
-                                    <SelectTrigger className="w-full">
-                                        <SelectValue placeholder="Pilih kelas" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="NONE">
-                                            Belum ditempatkan ke kelas
-                                        </SelectItem>
-                                        {availableClassesForPromote.map((c) => (
-                                            <SelectItem
-                                                key={c.id}
-                                                value={String(c.id)}
-                                            >
-                                                {c.name} (Tingkat{' '}
-                                                {c.grade_level})
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
+                                    placeholder="Pilih kelas"
+                                    allowEmpty
+                                    emptyLabel="Belum ditempatkan ke kelas"
+                                    initialOptions={availableClassesForPromote.map(
+                                        (c) => ({
+                                            value: String(c.id),
+                                            label: `${c.name} (Tingkat ${c.grade_level})`,
+                                        }),
+                                    )}
+                                    loadOptions={(search) =>
+                                        fetchOptionList(
+                                            '/master/options/classes',
+                                            {
+                                                search,
+                                                school_id: promotingApplicant
+                                                    ? String(
+                                                          promotingApplicant.school_id,
+                                                      )
+                                                    : undefined,
+                                            },
+                                        )
+                                    }
+                                />
                             </div>
 
                             <div className="space-y-1.5">
@@ -1673,34 +1707,33 @@ export default function PpdbPage({
                                         Penempatan Kelas Awal untuk Semua
                                         Terpilih (Opsional)
                                     </Label>
-                                    <Select
-                                        value={bulkClassId || 'NONE'}
-                                        onValueChange={(val) =>
-                                            setBulkClassId(
-                                                val === 'NONE' ? '' : val,
+                                    <AsyncSelect
+                                        value={bulkClassId}
+                                        onChange={setBulkClassId}
+                                        placeholder="Pilih kelas"
+                                        allowEmpty
+                                        emptyLabel="Belum ditempatkan ke kelas"
+                                        initialOptions={availableClassesForBulk.map(
+                                            (c) => ({
+                                                value: String(c.id),
+                                                label: `${c.name} (Tingkat ${c.grade_level})`,
+                                            }),
+                                        )}
+                                        loadOptions={(search) =>
+                                            fetchOptionList(
+                                                '/master/options/classes',
+                                                {
+                                                    search,
+                                                    school_id:
+                                                        singleSelectedSchoolId
+                                                            ? String(
+                                                                  singleSelectedSchoolId,
+                                                              )
+                                                            : undefined,
+                                                },
                                             )
                                         }
-                                    >
-                                        <SelectTrigger className="w-full">
-                                            <SelectValue placeholder="Pilih kelas" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="NONE">
-                                                Belum ditempatkan ke kelas
-                                            </SelectItem>
-                                            {availableClassesForBulk.map(
-                                                (c) => (
-                                                    <SelectItem
-                                                        key={c.id}
-                                                        value={String(c.id)}
-                                                    >
-                                                        {c.name} (Tingkat{' '}
-                                                        {c.grade_level})
-                                                    </SelectItem>
-                                                ),
-                                            )}
-                                        </SelectContent>
-                                    </Select>
+                                    />
                                 </div>
                             ) : (
                                 <p className="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">

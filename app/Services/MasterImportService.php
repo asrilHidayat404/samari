@@ -5,13 +5,14 @@ namespace App\Services;
 use App\Enums\UserRole;
 use App\Jobs\ProcessMasterImportJob;
 use App\Models\ImportLog;
-use App\Models\School;
-use App\Models\SchoolClass;
 use App\Models\StaffMember;
 use App\Models\Student;
 use App\Models\Teacher;
 use App\Models\User;
+use Closure;
+use Generator;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -237,6 +238,24 @@ class MasterImportService
         return $importLog;
     }
 
+    public function cancelLog(ImportLog $importLog): bool
+    {
+        if (! in_array($importLog->status, ['queued', 'processing'], true)) {
+            return false;
+        }
+
+        $importLog->update([
+            'status' => 'cancelled',
+            'errors' => [[
+                'row' => 0,
+                'message' => 'Proses import dibatalkan oleh pengguna.',
+            ]],
+            'finished_at' => now(),
+        ]);
+
+        return true;
+    }
+
     /**
      * @return array<int, array{
      *     id: int,
@@ -370,7 +389,6 @@ class MasterImportService
      *     finished_at: string|null,
      * }
      */
-    
     public function buildErrorDownloadFilename(string $originalFilename, string $storedErrorPath): string
     {
         $baseName = pathinfo($originalFilename, PATHINFO_FILENAME);
@@ -381,6 +399,12 @@ class MasterImportService
 
     public function processLog(ImportLog $importLog): void
     {
+        $importLog->refresh();
+
+        if ($importLog->status === 'cancelled') {
+            return;
+        }
+
         $importLog->update([
             'status' => 'processing',
             'started_at' => now(),
@@ -397,16 +421,27 @@ class MasterImportService
             return;
         }
 
+        $failedTempPath = null;
+        $failedHandle = null;
+
         try {
             $extension = strtolower(pathinfo($fullPath, PATHINFO_EXTENSION)) === 'xlsx' ? 'xlsx' : 'csv';
-            $parsed = $extension === 'xlsx'
-                ? $this->spreadsheet->parseXlsx(
+
+            if ($extension === 'xlsx') {
+                $headers = $this->spreadsheet->readXlsxHeaders(
                     $fullPath,
                     fn (string $header): string => $this->normalizeHeader($header),
-                )
-                : $this->parseCsvFile($fullPath);
+                );
+                $rowEntries = $this->spreadsheet->iterateXlsxRows($fullPath, $headers);
+                $totalRows = $this->spreadsheet->countXlsxDataRows($fullPath);
+            } else {
+                [$headers, $delimiter] = $this->readCsvHeader($fullPath);
+                $rowEntries = $this->iterateCsvRows($fullPath, $headers, $delimiter);
+                $totalRows = $this->countCsvDataRows($fullPath, $delimiter);
+            }
+
             $expectedHeaders = $this->templateDefinition($importLog->type)['headers'];
-            $missingHeaders = array_values(array_diff($expectedHeaders, $parsed['headers']));
+            $missingHeaders = array_values(array_diff($expectedHeaders, $headers));
 
             if ($missingHeaders !== []) {
                 $importLog->update([
@@ -421,30 +456,48 @@ class MasterImportService
                 return;
             }
 
-            $schoolsByKey = $this->buildSchoolLookup();
-            $classesByKey = $this->buildClassLookup();
+            $resolveSchoolId = $this->schoolIdResolver();
+            $resolveClassId = $this->classIdResolver();
             $owner = $importLog->user;
             $allowedSchoolId = $owner !== null ? $this->auth->resolvedSchoolId($owner) : null;
 
-            $totalRows = count($parsed['rows']);
             $successRows = 0;
             $failedRows = 0;
             /** @var array<int, array{row: int, message: string}> $errors */
             $errors = [];
-            /** @var list<list<string>> $failedExportRows */
-            $failedExportRows = [];
 
-            // Persist total up-front so the UI can render live progress while the job runs.
             $importLog->update([
                 'total_rows' => $totalRows,
                 'success_rows' => 0,
                 'failed_rows' => 0,
             ]);
 
+            $failedTempPath = tempnam(sys_get_temp_dir(), 'samari_import_errors_');
+            if ($failedTempPath === false) {
+                throw new InvalidArgumentException('Gagal membuat file sementara error import.');
+            }
+
+            $failedHandle = fopen($failedTempPath, 'wb');
+            if ($failedHandle === false) {
+                throw new InvalidArgumentException('Gagal membuka file sementara error import.');
+            }
+
+            fwrite($failedHandle, "\xEF\xBB\xBF");
+            fputcsv($failedHandle, [...$expectedHeaders, 'reason']);
+
             $processedRows = 0;
             $progressFlushEvery = 20;
+            $wasCancelled = false;
 
-            foreach ($parsed['rows'] as $rowEntry) {
+            foreach ($rowEntries as $rowEntry) {
+                if ($processedRows % $progressFlushEvery === 0) {
+                    $fresh = $importLog->fresh();
+                    if ($fresh !== null && $fresh->status === 'cancelled') {
+                        $wasCancelled = true;
+                        break;
+                    }
+                }
+
                 $rowNumber = $rowEntry['line'];
                 $rowData = $rowEntry['data'];
 
@@ -452,8 +505,8 @@ class MasterImportService
                     $this->importSingleRow(
                         $importLog->type,
                         $rowData,
-                        $schoolsByKey,
-                        $classesByKey,
+                        $resolveSchoolId,
+                        $resolveClassId,
                         $allowedSchoolId,
                     );
                     $successRows++;
@@ -471,7 +524,7 @@ class MasterImportService
                         $failedRow[] = $rowData[$header] ?? '';
                     }
                     $failedRow[] = $e->getMessage();
-                    $failedExportRows[] = $failedRow;
+                    fputcsv($failedHandle, $failedRow);
                 }
 
                 $processedRows++;
@@ -483,19 +536,29 @@ class MasterImportService
                 }
             }
 
+            $freshBeforeFinish = $importLog->fresh();
+            if ($freshBeforeFinish !== null && $freshBeforeFinish->status === 'cancelled') {
+                $wasCancelled = true;
+            }
+
             $finalStatus = match (true) {
+                $wasCancelled => 'cancelled',
                 $totalRows === 0 => 'failed',
                 $failedRows === 0 => 'completed',
                 $successRows > 0 => 'completed_with_errors',
                 default => 'failed',
             };
 
+            if ($wasCancelled) {
+                $errors[] = ['row' => 0, 'message' => 'Proses import dibatalkan oleh pengguna.'];
+            }
+
             if ($totalRows === 0) {
                 $errors[] = ['row' => 0, 'message' => 'File tidak memiliki baris data.'];
             }
 
-            $errorFilePath = $failedExportRows !== []
-                ? $this->storeErrorFile($expectedHeaders, $failedExportRows, $extension)
+            $errorFilePath = $failedRows > 0
+                ? $this->storeErrorFileFromTemp($failedTempPath, $expectedHeaders, $extension)
                 : null;
 
             $importLog->update([
@@ -508,51 +571,90 @@ class MasterImportService
                 'finished_at' => now(),
             ]);
         } finally {
-            // Keep the original uploaded file so it can be downloaded from the import history.
+            if (is_resource($failedHandle)) {
+                fclose($failedHandle);
+            }
+
+            if (is_string($failedTempPath) && is_file($failedTempPath)) {
+                @unlink($failedTempPath);
+            }
         }
     }
 
     /**
      * @param  list<string>  $expectedHeaders
-     * @param  list<list<string>>  $failedExportRows
      */
-    private function storeErrorFile(array $expectedHeaders, array $failedExportRows, string $extension): string
+    private function storeErrorFileFromTemp(string $tempCsvPath, array $expectedHeaders, string $extension): string
     {
         $headersWithReason = [...$expectedHeaders, 'reason'];
         $targetPath = 'imports/errors/'.Str::uuid()->toString().".{$extension}";
 
         if ($extension === 'xlsx') {
-            $binary = $this->spreadsheet->buildXlsxBinary($headersWithReason, $failedExportRows);
-            Storage::disk('local')->put($targetPath, $binary);
+            $sheetTempPath = tempnam(sys_get_temp_dir(), 'samari_import_errors_sheet_');
+            if ($sheetTempPath === false) {
+                throw new InvalidArgumentException('Gagal membuat file sementara error import.');
+            }
+
+            $sheetHandle = fopen($sheetTempPath, 'wb');
+            if ($sheetHandle === false) {
+                @unlink($sheetTempPath);
+                throw new InvalidArgumentException('Gagal membuka file sementara error import.');
+            }
+
+            try {
+                fwrite($sheetHandle, $this->spreadsheet->worksheetHeaderXml($headersWithReason));
+                fwrite($sheetHandle, $this->spreadsheet->worksheetRowXml(1, $headersWithReason, true));
+
+                $csvHandle = fopen($tempCsvPath, 'rb');
+                if ($csvHandle === false) {
+                    throw new InvalidArgumentException('Gagal membaca file sementara error import.');
+                }
+
+                try {
+                    $rowNumber = 1;
+                    fgetcsv($csvHandle);
+
+                    while (($values = fgetcsv($csvHandle)) !== false) {
+                        $rowNumber++;
+                        fwrite($sheetHandle, $this->spreadsheet->worksheetRowXml($rowNumber, array_map(fn ($value): string => (string) ($value ?? ''), $values), false));
+                    }
+                } finally {
+                    fclose($csvHandle);
+                }
+
+                fwrite($sheetHandle, $this->spreadsheet->worksheetFooterXml());
+                fflush($sheetHandle);
+            } finally {
+                fclose($sheetHandle);
+            }
+
+            try {
+                $this->spreadsheet->zipWithSheetFile($sheetTempPath, Storage::disk('local')->path($targetPath));
+            } finally {
+                @unlink($sheetTempPath);
+            }
 
             return $targetPath;
         }
 
-        $stream = fopen('php://temp', 'w+b');
-        if ($stream === false) {
-            throw new InvalidArgumentException('Gagal membuat file error CSV.');
+        $input = fopen($tempCsvPath, 'rb');
+        if ($input === false) {
+            throw new InvalidArgumentException('Gagal membaca file sementara error import.');
         }
 
         try {
-            fwrite($stream, "\xEF\xBB\xBF");
-            fputcsv($stream, $headersWithReason);
-            foreach ($failedExportRows as $row) {
-                fputcsv($stream, $row);
-            }
-            rewind($stream);
-            $csvContent = stream_get_contents($stream);
-            Storage::disk('local')->put($targetPath, $csvContent === false ? '' : $csvContent);
+            Storage::disk('local')->put($targetPath, $input);
         } finally {
-            fclose($stream);
+            fclose($input);
         }
 
         return $targetPath;
     }
 
     /**
-     * @return array{headers: list<string>, rows: list<array{line: int, data: array<string, string>}>}
+     * @return array{0: list<string>, 1: string}
      */
-    private function parseCsvFile(string $fullPath): array
+    private function readCsvHeader(string $fullPath): array
     {
         $handle = fopen($fullPath, 'rb');
         if ($handle === false) {
@@ -562,7 +664,7 @@ class MasterImportService
         try {
             $firstLine = fgets($handle);
             if ($firstLine === false) {
-                return ['headers' => [], 'rows' => []];
+                return [[], ','];
             }
 
             $cleanFirstLine = preg_replace('/^\xEF\xBB\xBF/', '', $firstLine) ?? $firstLine;
@@ -571,7 +673,7 @@ class MasterImportService
 
             $rawHeaders = fgetcsv($handle, 0, $delimiter);
             if ($rawHeaders === false) {
-                return ['headers' => [], 'rows' => []];
+                return [[], $delimiter];
             }
 
             $headers = [];
@@ -582,7 +684,53 @@ class MasterImportService
                 $headers[] = $this->normalizeHeader($value);
             }
 
-            $rows = [];
+            return [$headers, $delimiter];
+        } finally {
+            fclose($handle);
+        }
+    }
+
+    private function countCsvDataRows(string $fullPath, string $delimiter): int
+    {
+        $handle = fopen($fullPath, 'rb');
+        if ($handle === false) {
+            throw new InvalidArgumentException('Gagal membaca file CSV.');
+        }
+
+        try {
+            fgetcsv($handle, 0, $delimiter);
+
+            $count = 0;
+            while (($values = fgetcsv($handle, 0, $delimiter)) !== false) {
+                $trimmed = array_map(fn (?string $v): string => trim((string) $v), $values);
+
+                if (implode('', $trimmed) === '') {
+                    continue;
+                }
+
+                $count++;
+            }
+
+            return $count;
+        } finally {
+            fclose($handle);
+        }
+    }
+
+    /**
+     * @param  list<string>  $headers
+     * @return Generator<array{line: int, data: array<string, string>}>
+     */
+    private function iterateCsvRows(string $fullPath, array $headers, string $delimiter): Generator
+    {
+        $handle = fopen($fullPath, 'rb');
+        if ($handle === false) {
+            throw new InvalidArgumentException('Gagal membaca file CSV.');
+        }
+
+        try {
+            fgetcsv($handle, 0, $delimiter);
+
             $lineNumber = 1;
             while (($values = fgetcsv($handle, 0, $delimiter)) !== false) {
                 $lineNumber++;
@@ -599,16 +747,11 @@ class MasterImportService
                     }
                 }
 
-                $rows[] = [
+                yield [
                     'line' => $lineNumber,
                     'data' => $assoc,
                 ];
             }
-
-            return [
-                'headers' => $headers,
-                'rows' => $rows,
-            ];
         } finally {
             fclose($handle);
         }
@@ -630,48 +773,146 @@ class MasterImportService
     }
 
     /**
-     * @return array<string, int>
+     * Resolve school ids lazily per distinct key instead of hydrating every
+     * school row up front; falls back to a bulk map after 5000 distinct keys.
+     *
+     * @return Closure(string): ?int
      */
-    private function buildSchoolLookup(): array
+    private function schoolIdResolver(): Closure
     {
-        $lookup = [];
-        foreach (School::query()->get(['id', 'level', 'name', 'nsm']) as $school) {
-            $lookup[mb_strtolower($school->level)] = $school->id;
-            $lookup[mb_strtolower($school->name)] = $school->id;
-            $lookup[mb_strtolower($school->nsm)] = $school->id;
-        }
+        $cache = [];
+        $map = null;
 
-        return $lookup;
+        return function (string $key) use (&$cache, &$map): ?int {
+            $needle = mb_strtolower(trim($key));
+
+            if ($needle === '') {
+                return null;
+            }
+
+            if ($map !== null) {
+                return $map[$needle] ?? null;
+            }
+
+            if (array_key_exists($needle, $cache)) {
+                return $cache[$needle];
+            }
+
+            if (count($cache) >= 5000) {
+                $map = [];
+
+                DB::table('schools')
+                    ->select(['id', 'level', 'name', 'nsm'])
+                    ->chunkById(5000, function ($rows) use (&$map): void {
+                        foreach ($rows as $school) {
+                            $map[mb_strtolower((string) $school->level)] = (int) $school->id;
+                            $map[mb_strtolower((string) $school->name)] = (int) $school->id;
+                            $map[mb_strtolower((string) $school->nsm)] = (int) $school->id;
+                        }
+                    });
+
+                return $map[$needle] ?? null;
+            }
+
+            $id = DB::table('schools')
+                ->whereRaw('LOWER(level) = ?', [$needle])
+                ->orderByDesc('id')
+                ->value('id');
+
+            if ($id === null) {
+                $id = DB::table('schools')
+                    ->whereRaw('LOWER(nsm) = ?', [$needle])
+                    ->orderByDesc('id')
+                    ->value('id');
+            }
+
+            if ($id === null) {
+                $id = DB::table('schools')
+                    ->whereRaw('LOWER(name) = ?', [$needle])
+                    ->orderByDesc('id')
+                    ->value('id');
+            }
+
+            $cache[$needle] = $id !== null ? (int) $id : null;
+
+            return $cache[$needle];
+        };
     }
 
     /**
-     * @return array<string, int>
+     * Resolve class ids lazily per distinct school|code key; falls back to a
+     * bulk map after 5000 distinct keys.
+     *
+     * @return Closure(int, string): ?int
      */
-    private function buildClassLookup(): array
+    private function classIdResolver(): Closure
     {
-        $lookup = [];
-        foreach (SchoolClass::query()->get(['id', 'school_id', 'code', 'name']) as $schoolClass) {
-            $lookup[$schoolClass->school_id.'|'.mb_strtolower($schoolClass->code)] = $schoolClass->id;
-            $lookup[$schoolClass->school_id.'|'.mb_strtolower($schoolClass->name)] = $schoolClass->id;
-        }
+        $cache = [];
+        $map = null;
 
-        return $lookup;
+        return function (int $schoolId, string $code) use (&$cache, &$map): ?int {
+            $needle = mb_strtolower(trim($code));
+
+            if ($needle === '') {
+                return null;
+            }
+
+            $key = $schoolId.'|'.$needle;
+
+            if ($map !== null) {
+                return $map[$key] ?? null;
+            }
+
+            if (array_key_exists($key, $cache)) {
+                return $cache[$key];
+            }
+
+            if (count($cache) >= 5000) {
+                $map = [];
+
+                DB::table('school_classes')
+                    ->select(['id', 'school_id', 'code', 'name'])
+                    ->chunkById(5000, function ($rows) use (&$map): void {
+                        foreach ($rows as $schoolClass) {
+                            $map[$schoolClass->school_id.'|'.mb_strtolower((string) $schoolClass->code)] = (int) $schoolClass->id;
+                            $map[$schoolClass->school_id.'|'.mb_strtolower((string) $schoolClass->name)] = (int) $schoolClass->id;
+                        }
+                    });
+
+                return $map[$key] ?? null;
+            }
+
+            $id = DB::table('school_classes')
+                ->where('school_id', $schoolId)
+                ->whereRaw('LOWER(code) = ?', [$needle])
+                ->orderByDesc('id')
+                ->value('id');
+
+            if ($id === null) {
+                $id = DB::table('school_classes')
+                    ->where('school_id', $schoolId)
+                    ->whereRaw('LOWER(name) = ?', [$needle])
+                    ->orderByDesc('id')
+                    ->value('id');
+            }
+
+            $cache[$key] = $id !== null ? (int) $id : null;
+
+            return $cache[$key];
+        };
     }
 
     /**
      * @param  array<string, string>  $row
-     * @param  array<string, int>  $schoolsByKey
-     * @param  array<string, int>  $classesByKey
      */
     private function importSingleRow(
         string $type,
         array $row,
-        array $schoolsByKey,
-        array $classesByKey,
+        Closure $resolveSchoolId,
+        Closure $resolveClassId,
         ?int $allowedSchoolId = null,
     ): void {
-        $schoolKey = mb_strtolower($row['jenjang_madrasah'] ?? '');
-        $schoolId = $schoolsByKey[$schoolKey] ?? null;
+        $schoolId = $resolveSchoolId($row['jenjang_madrasah'] ?? '');
 
         if ($schoolId === null) {
             throw new InvalidArgumentException(
@@ -688,7 +929,7 @@ class MasterImportService
         match ($type) {
             self::TYPE_TEACHERS => $this->createTeacherRow($schoolId, $row),
             self::TYPE_STAFF => $this->createStaffRow($schoolId, $row),
-            self::TYPE_STUDENTS => $this->createStudentRow($schoolId, $row, $classesByKey),
+            self::TYPE_STUDENTS => $this->createStudentRow($schoolId, $row, $resolveClassId),
             default => throw new InvalidArgumentException("Unsupported import type: {$type}"),
         };
     }
@@ -767,18 +1008,17 @@ class MasterImportService
 
     /**
      * @param  array<string, string>  $row
-     * @param  array<string, int>  $classesByKey
      */
     private function createStudentRow(
         int $schoolId,
         array $row,
-        array $classesByKey,
+        Closure $resolveClassId,
     ): void {
         $classCode = trim($row['kode_kelas'] ?? '');
         $classId = null;
 
         if ($classCode !== '') {
-            $classId = $classesByKey[$schoolId.'|'.mb_strtolower($classCode)] ?? null;
+            $classId = $resolveClassId($schoolId, $classCode);
             if ($classId === null) {
                 throw new InvalidArgumentException(
                     "Kode kelas \"{$classCode}\" tidak ditemukan pada unit madrasah tersebut.",

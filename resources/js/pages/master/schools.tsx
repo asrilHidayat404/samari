@@ -2,6 +2,7 @@ import { Head, router, useForm } from '@inertiajs/react';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
     Building2,
+    Download,
     MoreHorizontal,
     Pencil,
     Plus,
@@ -13,6 +14,7 @@ import SchoolController from '@/actions/App/Http/Controllers/Master/SchoolContro
 import { AssignTeacherDialog } from '@/components/assign-teacher-dialog';
 import { ConfirmDeleteDialog } from '@/components/confirm-delete-dialog';
 import { DataTable, DataTableColumnHeader } from '@/components/data-table';
+import { ExportCsvDialog } from '@/components/export-csv-dialog';
 import InputError from '@/components/input-error';
 import { PageHeader } from '@/components/page-header';
 import { Badge } from '@/components/ui/badge';
@@ -45,11 +47,14 @@ import {
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { usePermission } from '@/hooks/use-permission';
+import { useServerTable } from '@/hooks/use-server-table';
 import { schoolLevelBadgeClass, statusBadgeClass } from '@/lib/school-badges';
-import type { SchoolItem } from '@/types/school';
+import type { SchoolItem, TablePagination, TableState } from '@/types/school';
 
 type Props = {
     schools: SchoolItem[];
+    pagination: TablePagination;
+    tableState: TableState;
 };
 
 const emptyForm = {
@@ -63,14 +68,22 @@ const emptyForm = {
     status: 'Aktif' as SchoolItem['status'],
 };
 
-export default function MadrasahPage({ schools }: Props) {
+export default function MadrasahPage({
+    schools,
+    pagination,
+    tableState,
+}: Props) {
     const { can } = usePermission();
     const canCreate = can('schools.create');
     const canUpdate = can('schools.update');
     const canDelete = can('schools.delete');
     const canAssignHeadmaster = can('schools.assign_headmaster');
+    const { isLoading, applyServerTableState } = useServerTable({
+        only: ['schools', 'pagination', 'tableState'],
+    });
 
     const [formOpen, setFormOpen] = useState(false);
+    const [exportOpen, setExportOpen] = useState(false);
     const [editing, setEditing] = useState<SchoolItem | null>(null);
     const [assignTarget, setAssignTarget] = useState<SchoolItem | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<SchoolItem | null>(null);
@@ -289,12 +302,22 @@ export default function MadrasahPage({ schools }: Props) {
                     description="Kelola unit madrasah (RA, MI, MTs, MA) dan penugasan Kepala Madrasah dari data guru."
                     badge="Data Master"
                     actions={
-                        canCreate ? (
-                            <Button onClick={openCreate}>
-                                <Plus className="size-4" />
-                                <span>Tambah Madrasah</span>
+                        <>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => setExportOpen(true)}
+                            >
+                                <Download className="size-4" />
+                                <span>Export</span>
                             </Button>
-                        ) : undefined
+                            {canCreate && (
+                                <Button onClick={openCreate}>
+                                    <Plus className="size-4" />
+                                    <span>Tambah Madrasah</span>
+                                </Button>
+                            )}
+                        </>
                     }
                 />
 
@@ -302,6 +325,27 @@ export default function MadrasahPage({ schools }: Props) {
                     columns={columns}
                     data={schools}
                     searchPlaceholder="Cari NSM, NPSN, nama madrasah, kepala..."
+                    serverPagination={{
+                        page: pagination.current_page,
+                        perPage: pagination.per_page,
+                        total: pagination.total,
+                        lastPage: pagination.last_page,
+                    }}
+                    serverInitialState={{
+                        search: tableState.search ?? undefined,
+                        sort: tableState.sort ?? undefined,
+                        direction: tableState.direction ?? undefined,
+                        filters: {
+                            level: tableState.level
+                                ? String(tableState.level)
+                                : undefined,
+                            status: tableState.status
+                                ? String(tableState.status)
+                                : undefined,
+                        },
+                    }}
+                    onServerStateChange={applyServerTableState}
+                    isLoading={isLoading}
                     filters={[
                         {
                             columnId: 'level',
@@ -537,6 +581,16 @@ export default function MadrasahPage({ schools }: Props) {
                             { preserveScroll: true },
                         );
                     }}
+                />
+
+                <ExportCsvDialog
+                    open={exportOpen}
+                    onOpenChange={setExportOpen}
+                    type="schools"
+                    title="Export Data Madrasah (Async Job)"
+                    description="Export data madrasah ke Excel (.xlsx) atau CSV secara asynchronous melalui Laravel Queue Job. Filter yang dipilih akan direkam di riwayat export."
+                    statusOptions={['Aktif', 'Nonaktif']}
+                    searchPlaceholder="Cari NSM, NPSN, nama madrasah..."
                 />
             </div>
         </>

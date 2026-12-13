@@ -1,6 +1,7 @@
 import { Head, router, useForm } from '@inertiajs/react';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
+    Download,
     Eye,
     MoreHorizontal,
     Pencil,
@@ -12,8 +13,10 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import StudentController from '@/actions/App/Http/Controllers/Master/StudentController';
+import { AsyncSelect, fetchOptionList } from '@/components/async-select';
 import { ConfirmDeleteDialog } from '@/components/confirm-delete-dialog';
 import { DataTable, DataTableColumnHeader } from '@/components/data-table';
+import { ExportCsvDialog } from '@/components/export-csv-dialog';
 import { ImportCsvDialog } from '@/components/import-csv-dialog';
 import InputError from '@/components/input-error';
 import { PageHeader } from '@/components/page-header';
@@ -48,6 +51,7 @@ import {
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { usePermission } from '@/hooks/use-permission';
+import { useServerTable } from '@/hooks/use-server-table';
 import { genderBadgeClass, statusBadgeClass } from '@/lib/school-badges';
 import type {
     ImportLogItem,
@@ -55,10 +59,14 @@ import type {
     SchoolOption,
     StudentItem,
     StudentParentOption,
+    TablePagination,
+    TableState,
 } from '@/types/school';
 
 type Props = {
     students: StudentItem[];
+    pagination: TablePagination;
+    tableState: TableState;
     schools: SchoolOption[];
     classes: SchoolClassOption[];
     studentParents: StudentParentOption[];
@@ -73,6 +81,8 @@ type ParentLinkRow = {
 
 export default function MuridPage({
     students,
+    pagination,
+    tableState,
     schools,
     classes,
     studentParents,
@@ -81,9 +91,14 @@ export default function MuridPage({
     const { can } = usePermission();
     const canManage = can('students.manage');
     const canImport = can('students.import');
+    const { isLoading, applyServerTableState } = useServerTable({
+        only: ['students', 'pagination', 'tableState'],
+        filterParams: { class_name: 'class_id' },
+    });
 
     const [formOpen, setFormOpen] = useState(false);
     const [importOpen, setImportOpen] = useState(false);
+    const [exportOpen, setExportOpen] = useState(false);
     const [detailItem, setDetailItem] = useState<StudentItem | null>(null);
     const [editing, setEditing] = useState<StudentItem | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<StudentItem | null>(null);
@@ -375,6 +390,14 @@ export default function MuridPage({
                                         <span>Import Excel / CSV</span>
                                     </Button>
                                 )}
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={() => setExportOpen(true)}
+                                >
+                                    <Download className="size-4" />
+                                    <span>Export</span>
+                                </Button>
                                 {canManage && (
                                     <Button
                                         onClick={openCreate}
@@ -393,13 +416,34 @@ export default function MuridPage({
                     columns={columns}
                     data={students}
                     searchPlaceholder="Cari NIS, NISN, nama murid, kelas..."
+                    serverPagination={{
+                        page: pagination.current_page,
+                        perPage: pagination.per_page,
+                        total: pagination.total,
+                        lastPage: pagination.last_page,
+                    }}
+                    serverInitialState={{
+                        search: tableState.search ?? undefined,
+                        sort: tableState.sort ?? undefined,
+                        direction: tableState.direction ?? undefined,
+                        filters: {
+                            class_name: tableState.class_id
+                                ? String(tableState.class_id)
+                                : undefined,
+                            status: tableState.status
+                                ? String(tableState.status)
+                                : undefined,
+                        },
+                    }}
+                    onServerStateChange={applyServerTableState}
+                    isLoading={isLoading}
                     filters={[
                         {
                             columnId: 'class_name',
                             label: 'Kelas',
                             options: classes.map((c) => ({
                                 label: c.name,
-                                value: c.name,
+                                value: String(c.id),
                             })),
                         },
                         {
@@ -434,65 +478,59 @@ export default function MuridPage({
                             <div className="grid gap-4 sm:grid-cols-2">
                                 <div className="space-y-1.5">
                                     <Label>Madrasah</Label>
-                                    <Select
+                                    <AsyncSelect
                                         value={form.data.school_id}
-                                        onValueChange={(val) =>
+                                        onChange={(val) =>
                                             form.setData({
                                                 ...form.data,
                                                 school_id: val,
                                                 school_class_id: '',
                                             })
                                         }
-                                    >
-                                        <SelectTrigger className="w-full">
-                                            <SelectValue placeholder="Pilih madrasah" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {schools.map((s) => (
-                                                <SelectItem
-                                                    key={s.id}
-                                                    value={String(s.id)}
-                                                >
-                                                    {s.level} — {s.name}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
+                                        placeholder="Pilih madrasah"
+                                        initialOptions={schools.map((s) => ({
+                                            value: String(s.id),
+                                            label: `${s.level} — ${s.name}`,
+                                        }))}
+                                        loadOptions={(search) =>
+                                            fetchOptionList(
+                                                '/master/options/schools',
+                                                { search },
+                                            )
+                                        }
+                                    />
                                     <InputError
                                         message={form.errors.school_id}
                                     />
                                 </div>
                                 <div className="space-y-1.5">
                                     <Label>Kelas</Label>
-                                    <Select
-                                        value={
-                                            form.data.school_class_id || 'NONE'
+                                    <AsyncSelect
+                                        value={form.data.school_class_id}
+                                        onChange={(val) =>
+                                            form.setData('school_class_id', val)
                                         }
-                                        onValueChange={(val) =>
-                                            form.setData(
-                                                'school_class_id',
-                                                val === 'NONE' ? '' : val,
+                                        placeholder="Pilih kelas"
+                                        allowEmpty
+                                        emptyLabel="Belum ditempatkan"
+                                        initialOptions={filteredClasses.map(
+                                            (c) => ({
+                                                value: String(c.id),
+                                                label: `${c.name} (Tingkat ${c.grade_level})`,
+                                            }),
+                                        )}
+                                        loadOptions={(search) =>
+                                            fetchOptionList(
+                                                '/master/options/classes',
+                                                {
+                                                    search,
+                                                    school_id:
+                                                        form.data.school_id ||
+                                                        undefined,
+                                                },
                                             )
                                         }
-                                    >
-                                        <SelectTrigger className="w-full">
-                                            <SelectValue placeholder="Pilih kelas" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="NONE">
-                                                Belum ditempatkan
-                                            </SelectItem>
-                                            {filteredClasses.map((c) => (
-                                                <SelectItem
-                                                    key={c.id}
-                                                    value={String(c.id)}
-                                                >
-                                                    {c.name} (Tingkat{' '}
-                                                    {c.grade_level})
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
+                                    />
                                     <InputError
                                         message={form.errors.school_class_id}
                                     />
@@ -693,9 +731,9 @@ export default function MuridPage({
                                         className="grid items-center gap-2 rounded-md border bg-muted/30 p-2 sm:grid-cols-12"
                                     >
                                         <div className="sm:col-span-5">
-                                            <Select
+                                            <AsyncSelect
                                                 value={link.student_parent_id}
-                                                onValueChange={(val) => {
+                                                onChange={(val) => {
                                                     const next = [
                                                         ...form.data
                                                             .parent_links,
@@ -709,21 +747,20 @@ export default function MuridPage({
                                                         next,
                                                     );
                                                 }}
-                                            >
-                                                <SelectTrigger className="w-full">
-                                                    <SelectValue placeholder="Pilih wali" />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    {studentParents.map((p) => (
-                                                        <SelectItem
-                                                            key={p.id}
-                                                            value={String(p.id)}
-                                                        >
-                                                            {p.name} ({p.phone})
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
+                                                placeholder="Pilih wali"
+                                                initialOptions={studentParents.map(
+                                                    (p) => ({
+                                                        value: String(p.id),
+                                                        label: `${p.name} (${p.phone})`,
+                                                    }),
+                                                )}
+                                                loadOptions={(search) =>
+                                                    fetchOptionList(
+                                                        '/master/options/parents',
+                                                        { search },
+                                                    )
+                                                }
+                                            />
                                         </div>
                                         <div className="sm:col-span-3">
                                             <Select
@@ -958,6 +995,22 @@ export default function MuridPage({
                     ]}
                     initialLogs={importLogs}
                     reloadPropKey="students"
+                />
+
+                <ExportCsvDialog
+                    open={exportOpen}
+                    onOpenChange={setExportOpen}
+                    type="students"
+                    title="Export Data Murid (Async Job)"
+                    description="Export data murid ke Excel (.xlsx) atau CSV secara asynchronous melalui Laravel Queue Job. Filter yang dipilih akan direkam di riwayat export."
+                    statusOptions={['Aktif', 'Cuti', 'Pindah', 'Lulus']}
+                    showGender
+                    yearLabel="Tahun Masuk"
+                    schools={schools.map((s) => ({
+                        id: s.id,
+                        label: `${s.level} — ${s.name}`,
+                    }))}
+                    searchPlaceholder="Cari nama, NIS, NISN, NIK..."
                 />
 
                 <ConfirmDeleteDialog

@@ -2,8 +2,10 @@
 
 namespace App\Services;
 
+use Generator;
 use InvalidArgumentException;
 use SimpleXMLElement;
+use XMLReader;
 use ZipArchive;
 
 class SpreadsheetHelper
@@ -103,6 +105,245 @@ class SpreadsheetHelper
         } finally {
             $zip->close();
         }
+    }
+
+    /**
+     * Read only the header row of an XLSX file without parsing the whole sheet.
+     *
+     * @return list<string>
+     */
+    public function readXlsxHeaders(string $fullPath, callable $normalizeHeader): array
+    {
+        $rows = $this->streamXlsxDenseRows($fullPath);
+        $rows->rewind();
+
+        if (! $rows->valid()) {
+            return [];
+        }
+
+        $headers = [];
+        foreach ($rows->current()['values'] as $headerValue) {
+            $headers[] = (string) $normalizeHeader($headerValue);
+        }
+
+        return $headers;
+    }
+
+    /**
+     * Count data rows (all non-empty rows minus the header) by streaming the sheet once.
+     */
+    public function countXlsxDataRows(string $fullPath): int
+    {
+        $count = 0;
+        $isHeader = true;
+
+        foreach ($this->streamXlsxDenseRows($fullPath) as $entry) {
+            if ($isHeader) {
+                $isHeader = false;
+
+                continue;
+            }
+
+            $count++;
+        }
+
+        return $count;
+    }
+
+    /**
+     * Stream XLSX data rows as associative entries keyed by the given headers.
+     *
+     * @param  list<string>  $headers
+     * @return Generator<array{line: int, data: array<string, string>}>
+     */
+    public function iterateXlsxRows(string $fullPath, array $headers): Generator
+    {
+        $isHeader = true;
+
+        foreach ($this->streamXlsxDenseRows($fullPath) as $entry) {
+            if ($isHeader) {
+                $isHeader = false;
+
+                continue;
+            }
+
+            $assoc = [];
+            foreach ($headers as $idx => $key) {
+                if ($key !== '') {
+                    $assoc[$key] = $entry['values'][$idx] ?? '';
+                }
+            }
+
+            yield [
+                'line' => $entry['line'],
+                'data' => $assoc,
+            ];
+        }
+    }
+
+    /**
+     * Stream non-empty worksheet rows (header row included as the first row)
+     * as dense value lists without loading the whole sheet into memory.
+     *
+     * @return Generator<array{line: int, values: list<string>}>
+     */
+    private function streamXlsxDenseRows(string $fullPath): Generator
+    {
+        $zip = new ZipArchive;
+        if ($zip->open($fullPath) !== true) {
+            throw new InvalidArgumentException('Gagal membuka file Excel (.xlsx). Pastikan file tidak rusak.');
+        }
+
+        try {
+            $sharedStrings = $this->readSharedStrings($zip);
+            $dateStyleIndices = $this->readDateStyleIndices($zip);
+            $sheetPath = $this->resolveFirstSheetPath($zip);
+
+            $reader = @XMLReader::open('zip://'.str_replace('\\', '/', $fullPath).'#'.$sheetPath);
+            if ($reader === false) {
+                throw new InvalidArgumentException('Worksheet tidak ditemukan di dalam file Excel (.xlsx).');
+            }
+
+            try {
+                $inRow = false;
+                $rowDepth = -1;
+                $rowIndex = 0;
+                $rowNumber = 0;
+                $cells = [];
+                $maxCol = -1;
+
+                $cellDepth = null;
+                $cellCol = -1;
+                $cellType = '';
+                $cellStyle = null;
+                $cellValue = '';
+                $cellInlineText = '';
+                $inlineDepth = null;
+
+                while ($reader->read()) {
+                    if ($reader->nodeType === XMLReader::ELEMENT && $reader->localName === 'row' && ! $inRow) {
+                        $inRow = true;
+                        $rowDepth = $reader->depth;
+                        $rowIndex++;
+                        $rowNumber = (int) ($reader->getAttribute('r') ?? 0) ?: $rowIndex;
+                        $cells = [];
+                        $maxCol = -1;
+                        $cellDepth = null;
+                        $inlineDepth = null;
+
+                        if ($reader->isEmptyElement) {
+                            $inRow = false;
+                        }
+
+                        continue;
+                    }
+
+                    if (! $inRow) {
+                        continue;
+                    }
+
+                    if ($reader->nodeType === XMLReader::ELEMENT && $reader->localName === 'c' && $cellDepth === null) {
+                        $cellDepth = $reader->depth;
+                        $ref = (string) ($reader->getAttribute('r') ?? '');
+                        $cellCol = $ref !== '' ? $this->columnIndexFromReference($ref) : $maxCol + 1;
+                        $cellType = (string) ($reader->getAttribute('t') ?? '');
+                        $style = $reader->getAttribute('s');
+                        $cellStyle = $style === null ? null : (int) $style;
+                        $cellValue = '';
+                        $cellInlineText = '';
+
+                        if ($reader->isEmptyElement) {
+                            $cells[$cellCol] = '';
+                            $maxCol = max($maxCol, $cellCol);
+                            $cellDepth = null;
+                        }
+
+                        continue;
+                    }
+
+                    if ($cellDepth !== null) {
+                        if ($reader->nodeType === XMLReader::ELEMENT && $reader->localName === 'is') {
+                            $inlineDepth = $reader->depth;
+                        } elseif ($reader->nodeType === XMLReader::ELEMENT && $reader->localName === 'v') {
+                            $cellValue = $reader->readString();
+                        } elseif ($reader->nodeType === XMLReader::ELEMENT && $reader->localName === 't' && $inlineDepth !== null) {
+                            $cellInlineText .= $reader->readString();
+                        } elseif ($reader->nodeType === XMLReader::END_ELEMENT && $reader->localName === 'is' && $inlineDepth === $reader->depth) {
+                            $inlineDepth = null;
+                        } elseif ($reader->nodeType === XMLReader::END_ELEMENT && $reader->depth === $cellDepth) {
+                            $cells[$cellCol] = $this->xlsxCellValue($cellType, $cellStyle, $cellValue, $cellInlineText, $sharedStrings, $dateStyleIndices);
+                            $maxCol = max($maxCol, $cellCol);
+                            $cellDepth = null;
+                            $inlineDepth = null;
+                        }
+
+                        continue;
+                    }
+
+                    if ($reader->nodeType === XMLReader::END_ELEMENT && $reader->depth === $rowDepth) {
+                        $inRow = false;
+
+                        if ($maxCol < 0) {
+                            continue;
+                        }
+
+                        $values = [];
+                        for ($i = 0; $i <= $maxCol; $i++) {
+                            $values[] = trim($cells[$i] ?? '');
+                        }
+
+                        if (implode('', $values) === '') {
+                            continue;
+                        }
+
+                        yield [
+                            'line' => $rowNumber,
+                            'values' => $values,
+                        ];
+                    }
+                }
+            } finally {
+                $reader->close();
+            }
+        } finally {
+            $zip->close();
+        }
+    }
+
+    /**
+     * @param  list<string>  $sharedStrings
+     * @param  array<int, true>  $dateStyleIndices
+     */
+    private function xlsxCellValue(
+        string $type,
+        ?int $styleIndex,
+        string $rawValue,
+        string $inlineText,
+        array $sharedStrings,
+        array $dateStyleIndices,
+    ): string {
+        if ($type === 's') {
+            return $sharedStrings[(int) $rawValue] ?? '';
+        }
+
+        if ($type === 'inlineStr') {
+            return $inlineText;
+        }
+
+        if ($rawValue === '') {
+            return '';
+        }
+
+        if ($type === '' && is_numeric($rawValue) && $styleIndex !== null && isset($dateStyleIndices[$styleIndex])) {
+            $serial = (float) $rawValue;
+            if ($serial > 25569) {
+                $timestamp = (int) round(($serial - 25569) * 86400);
+
+                return gmdate('Y-m-d', $timestamp);
+            }
+        }
+
+        return $rawValue;
     }
 
     /**
@@ -376,12 +617,13 @@ class SpreadsheetHelper
     }
 
     /**
+     * Opening part of a worksheet (workbook namespace, column widths, sheetData open).
+     * Pair with worksheetRowXml() per row and worksheetFooterXml() to stream large sheets.
+     *
      * @param  list<string>  $headers
-     * @param  list<list<string>>  $sampleRows
      */
-    private function worksheetXml(array $headers, array $sampleRows): string
+    public function worksheetHeaderXml(array $headers): string
     {
-        $allRows = array_merge([$headers], $sampleRows);
         $colCount = count($headers);
 
         $colsXml = '<cols>';
@@ -391,26 +633,83 @@ class SpreadsheetHelper
         }
         $colsXml .= '</cols>';
 
-        $sheetDataXml = '<sheetData>';
-        foreach ($allRows as $rowIdx => $values) {
-            $rowNumber = $rowIdx + 1;
-            $style = $rowIdx === 0 ? ' s="1"' : ' s="0"';
-            $sheetDataXml .= "<row r=\"{$rowNumber}\">";
-
-            foreach ($values as $colIdx => $val) {
-                $ref = $this->columnLetter($colIdx).$rowNumber;
-                $escaped = htmlspecialchars($val, ENT_XML1 | ENT_QUOTES, 'UTF-8');
-                $sheetDataXml .= "<c r=\"{$ref}\" t=\"inlineStr\"{$style}><is><t>{$escaped}</t></is></c>";
-            }
-
-            $sheetDataXml .= '</row>';
-        }
-        $sheetDataXml .= '</sheetData>';
-
         return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             .'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
             .$colsXml
-            .$sheetDataXml
-            .'</worksheet>';
+            .'<sheetData>';
+    }
+
+    /**
+     * A single worksheet row. Values are written as inline strings.
+     *
+     * @param  list<string>  $values
+     */
+    public function worksheetRowXml(int $rowNumber, array $values, bool $isHeader = false): string
+    {
+        $style = $isHeader ? ' s="1"' : ' s="0"';
+
+        $xml = "<row r=\"{$rowNumber}\">";
+        foreach ($values as $colIdx => $val) {
+            $ref = $this->columnLetter($colIdx).$rowNumber;
+            $escaped = htmlspecialchars($val, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+            $xml .= "<c r=\"{$ref}\" t=\"inlineStr\"{$style}><is><t>{$escaped}</t></is></c>";
+        }
+        $xml .= '</row>';
+
+        return $xml;
+    }
+
+    public function worksheetFooterXml(): string
+    {
+        return '</sheetData></worksheet>';
+    }
+
+    /**
+     * Zip the minimal XLSX package, taking the first worksheet from a file on disk
+     * (so arbitrarily large sheets can be streamed without holding them in memory).
+     */
+    public function zipWithSheetFile(string $sheetFilePath, string $zipPath): void
+    {
+        $zip = new ZipArchive;
+        if ($zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+            throw new InvalidArgumentException('Gagal membuat arsip Excel (.xlsx) hasil export.');
+        }
+
+        $closed = false;
+
+        try {
+            $zip->addFromString('[Content_Types].xml', $this->contentTypesXml());
+            $zip->addFromString('_rels/.rels', $this->rootRelsXml());
+            $zip->addFromString('xl/workbook.xml', $this->workbookXml());
+            $zip->addFromString('xl/_rels/workbook.xml.rels', $this->workbookRelsXml());
+            $zip->addFromString('xl/styles.xml', $this->stylesXml());
+            $zip->addFile($sheetFilePath, 'xl/worksheets/sheet1.xml');
+            $zip->close();
+            $closed = true;
+        } finally {
+            if (! $closed) {
+                @$zip->close();
+            }
+        }
+    }
+
+    /**
+     * @param  list<string>  $headers
+     * @param  list<list<string>>  $sampleRows
+     */
+    private function worksheetXml(array $headers, array $sampleRows): string
+    {
+        $xml = $this->worksheetHeaderXml($headers);
+        $xml .= $this->worksheetRowXml(1, $headers, true);
+
+        $rowNumber = 1;
+        foreach ($sampleRows as $values) {
+            $rowNumber++;
+            $xml .= $this->worksheetRowXml($rowNumber, $values, false);
+        }
+
+        $xml .= $this->worksheetFooterXml();
+
+        return $xml;
     }
 }

@@ -161,7 +161,8 @@ export type ImportLogItem = {
         | 'processing'
         | 'completed'
         | 'completed_with_errors'
-        | 'failed';
+        | 'failed'
+        | 'cancelled';
     total_rows: number;
     success_rows: number;
     failed_rows: number;
@@ -171,4 +172,49 @@ export type ImportLogItem = {
     original_file_name: string | null;
     created_at: string;
     finished_at: string | null;
+};
+
+export type ExportType =
+    | 'teachers'
+    | 'staff_members'
+    | 'students'
+    | 'classes'
+    | 'schools'
+    | 'subjects'
+    | 'users'
+    | 'academic_years'
+    | 'student_parents';
+
+export type ExportLogItem = {
+    id: number;
+    type: string;
+    format: 'csv' | 'xlsx';
+    file_name: string;
+    status: 'queued' | 'processing' | 'completed' | 'failed' | 'cancelled';
+    total_rows: number;
+    success_rows: number;
+    failed_rows: number;
+    filters: Record<string, string | number> | null;
+    filters_summary: string;
+    download_url: string | null;
+    download_name: string | null;
+    created_at: string;
+    finished_at: string | null;
+};
+
+export type TablePagination = {
+    current_page: number;
+    per_page: number;
+    total: number;
+    last_page: number;
+    from: number | null;
+    to: number | null;
+};
+
+export type TableState = {
+    search?: string;
+    sort?: string;
+    direction?: string;
+    per_page?: number;
+    [key: string]: string | number | undefined;
 };

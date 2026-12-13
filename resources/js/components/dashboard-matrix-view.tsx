@@ -1,12 +1,13 @@
 import {
     BarChart3,
+    CalendarDays,
     CheckCircle2,
     PieChart,
     TrendingUp,
     Users,
-    Wallet,
 } from 'lucide-react';
 import {
+    type BarSeriesPoint,
     DataSourceBadge,
     DonutChart,
     HorizontalBarMatrix,
@@ -59,6 +60,23 @@ export type DashboardMatrixData = {
     student_status: { label: string; value: number }[];
     teacher_gender: { label: string; value: number }[];
     employment_breakdown: { label: string; teachers: number; staff: number }[];
+    schedule_by_day: BarSeriesPoint[];
+    applicant_monthly: BarSeriesPoint[];
+    applicant_status: { label: string; value: number; color: string }[];
+    ppdb_funnel: {
+        label: string;
+        sublabel: string;
+        value: number;
+        max: number;
+        displayValue: string;
+        barColor: string;
+    }[];
+    sparklines: {
+        leadership: number[];
+        occupancy: number[];
+        ratio: number[];
+        parent_link: number[];
+    };
 };
 
 const LEVEL_COLORS: Record<string, string> = {
@@ -67,227 +85,6 @@ const LEVEL_COLORS: Record<string, string> = {
     MTS: '#0284c7',
     MA: '#7c3aed',
 };
-
-const DUMMY_ATTENDANCE_TREND = [
-    {
-        label: 'Sen',
-        values: [
-            { key: 'hadir', label: 'Hadir (%)', value: 96, color: '#1e9e44' },
-            {
-                key: 'izin',
-                label: 'Izin/Sakit (%)',
-                value: 4,
-                color: '#d97706',
-            },
-        ],
-    },
-    {
-        label: 'Sel',
-        values: [
-            { key: 'hadir', label: 'Hadir (%)', value: 95, color: '#1e9e44' },
-            {
-                key: 'izin',
-                label: 'Izin/Sakit (%)',
-                value: 5,
-                color: '#d97706',
-            },
-        ],
-    },
-    {
-        label: 'Rab',
-        values: [
-            { key: 'hadir', label: 'Hadir (%)', value: 97, color: '#1e9e44' },
-            {
-                key: 'izin',
-                label: 'Izin/Sakit (%)',
-                value: 3,
-                color: '#d97706',
-            },
-        ],
-    },
-    {
-        label: 'Kam',
-        values: [
-            { key: 'hadir', label: 'Hadir (%)', value: 94, color: '#1e9e44' },
-            {
-                key: 'izin',
-                label: 'Izin/Sakit (%)',
-                value: 6,
-                color: '#d97706',
-            },
-        ],
-    },
-    {
-        label: 'Jum',
-        values: [
-            { key: 'hadir', label: 'Hadir (%)', value: 98, color: '#1e9e44' },
-            {
-                key: 'izin',
-                label: 'Izin/Sakit (%)',
-                value: 2,
-                color: '#d97706',
-            },
-        ],
-    },
-    {
-        label: 'Sab',
-        values: [
-            { key: 'hadir', label: 'Hadir (%)', value: 93, color: '#1e9e44' },
-            {
-                key: 'izin',
-                label: 'Izin/Sakit (%)',
-                value: 7,
-                color: '#d97706',
-            },
-        ],
-    },
-];
-
-const DUMMY_SPP_REVENUE = [
-    {
-        label: 'Jul',
-        values: [
-            {
-                key: 'target',
-                label: 'Target (Jt)',
-                value: 185,
-                color: '#94a3b8',
-            },
-            {
-                key: 'realisasi',
-                label: 'Realisasi (Jt)',
-                value: 178,
-                color: '#1e9e44',
-            },
-        ],
-    },
-    {
-        label: 'Agu',
-        values: [
-            {
-                key: 'target',
-                label: 'Target (Jt)',
-                value: 185,
-                color: '#94a3b8',
-            },
-            {
-                key: 'realisasi',
-                label: 'Realisasi (Jt)',
-                value: 181,
-                color: '#1e9e44',
-            },
-        ],
-    },
-    {
-        label: 'Sep',
-        values: [
-            {
-                key: 'target',
-                label: 'Target (Jt)',
-                value: 190,
-                color: '#94a3b8',
-            },
-            {
-                key: 'realisasi',
-                label: 'Realisasi (Jt)',
-                value: 176,
-                color: '#1e9e44',
-            },
-        ],
-    },
-    {
-        label: 'Okt',
-        values: [
-            {
-                key: 'target',
-                label: 'Target (Jt)',
-                value: 190,
-                color: '#94a3b8',
-            },
-            {
-                key: 'realisasi',
-                label: 'Realisasi (Jt)',
-                value: 184,
-                color: '#1e9e44',
-            },
-        ],
-    },
-    {
-        label: 'Nov',
-        values: [
-            {
-                key: 'target',
-                label: 'Target (Jt)',
-                value: 195,
-                color: '#94a3b8',
-            },
-            {
-                key: 'realisasi',
-                label: 'Realisasi (Jt)',
-                value: 188,
-                color: '#1e9e44',
-            },
-        ],
-    },
-    {
-        label: 'Des',
-        values: [
-            {
-                key: 'target',
-                label: 'Target (Jt)',
-                value: 195,
-                color: '#94a3b8',
-            },
-            {
-                key: 'realisasi',
-                label: 'Realisasi (Jt)',
-                value: 162,
-                color: '#0284c7',
-            },
-        ],
-    },
-];
-
-const DUMMY_SPP_DONUT = [
-    { label: 'Lunas Tepat Waktu', value: 78, color: '#1e9e44' },
-    { label: 'Proses / Cicilan', value: 15, color: '#0284c7' },
-    { label: 'Jatuh Tempo', value: 7, color: '#e11d48' },
-];
-
-const DUMMY_PPDB_FUNNEL = [
-    {
-        label: 'Pendaftar Online',
-        sublabel: 'RA, MI, MTs, MA',
-        value: 420,
-        max: 420,
-        displayValue: '420 calon',
-        barColor: '#4f46e5',
-    },
-    {
-        label: 'Berkas Terverifikasi',
-        sublabel: '84% lolos admin',
-        value: 354,
-        max: 420,
-        displayValue: '354 calon',
-        barColor: '#0284c7',
-    },
-    {
-        label: 'Diterima Seleksi',
-        sublabel: '74% kelulusan',
-        value: 312,
-        max: 420,
-        displayValue: '312 calon',
-        barColor: '#0d9488',
-    },
-    {
-        label: 'Daftar Ulang Selesai',
-        sublabel: '68% konversi',
-        value: 286,
-        max: 420,
-        displayValue: '286 murid',
-        barColor: '#1e9e44',
-    },
-];
 
 function percentage(part: number, total: number): number {
     if (total <= 0) return 0;
@@ -366,6 +163,11 @@ export function DashboardMatrixView({
             color: '#e11d48',
         },
     ];
+
+    const applicantTotal = matrix.applicant_status.reduce(
+        (sum, segment) => sum + segment.value,
+        0,
+    );
 
     const unitComparisonBars = schools.map((school) => ({
         label: school.level,
@@ -481,7 +283,7 @@ export function DashboardMatrixView({
                             Kepala & Wali terisi
                         </p>
                         <MiniSparkline
-                            points={[45, 58, 62, 74, 82, leadershipPct || 12]}
+                            points={matrix.sparklines.leadership}
                             color="#1e9e44"
                         />
                     </CardContent>
@@ -505,7 +307,7 @@ export function DashboardMatrixView({
                             {governance.total_capacity} total kursi
                         </p>
                         <MiniSparkline
-                            points={[60, 66, 72, 70, 78, capacityPct || 15]}
+                            points={matrix.sparklines.occupancy}
                             color="#0284c7"
                         />
                     </CardContent>
@@ -529,7 +331,7 @@ export function DashboardMatrixView({
                             {stats.teachers_count} guru aktif
                         </p>
                         <MiniSparkline
-                            points={[14, 16, 15, 18, 17, Number(studentRatio)]}
+                            points={matrix.sparklines.ratio}
                             color="#7c3aed"
                         />
                     </CardContent>
@@ -538,21 +340,21 @@ export function DashboardMatrixView({
                 <Card className="border-t-2 border-t-amber-500">
                     <CardHeader className="pb-2">
                         <div className="flex items-center justify-between gap-2">
-                            <CardDescription>
-                                Rata-rata Kehadiran Mingguan
-                            </CardDescription>
-                            <DataSourceBadge source="dummy" />
+                            <CardDescription>Tautan Wali Murid</CardDescription>
+                            <DataSourceBadge source="real" />
                         </div>
                         <CardTitle className="text-2xl font-bold">
-                            95,5%
+                            {parentLinkPct}%
                         </CardTitle>
                     </CardHeader>
                     <CardContent className="space-y-2">
                         <p className="text-xs text-muted-foreground">
-                            +1,2% dibanding minggu sebelumnya
+                            {governance.students_with_parent} dari{' '}
+                            {governance.students_total} murid terhubung dengan
+                            wali
                         </p>
                         <MiniSparkline
-                            points={[92, 94, 93, 96, 95, 97]}
+                            points={matrix.sparklines.parent_link}
                             color="#d97706"
                         />
                     </CardContent>
@@ -722,7 +524,7 @@ export function DashboardMatrixView({
                 </Card>
             </div>
 
-            {/* Dummy Operational Analytics Section */}
+            {/* Real Operational Analytics Section */}
             <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
                     <div>
@@ -730,15 +532,15 @@ export function DashboardMatrixView({
                             Metrik Operasional & Administrasi Lanjutan
                         </h2>
                         <p className="text-xs text-muted-foreground">
-                            Simulasi grafik untuk modul Presensi, Keuangan/SPP,
-                            dan PPDB sebelum model database diaktifkan.
+                            Grafik operasional dari data aktual jadwal dan PPDB
+                            di database.
                         </p>
                     </div>
                     <Badge
                         variant="outline"
-                        className="border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                        className="border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                     >
-                        Simulasi Data Dummy
+                        Data Real
                     </Badge>
                 </div>
 
@@ -747,21 +549,18 @@ export function DashboardMatrixView({
                         <CardHeader>
                             <div className="flex items-center justify-between gap-2">
                                 <CardTitle className="flex items-center gap-2 text-base">
-                                    <TrendingUp className="size-4 text-emerald-600" />
-                                    <span>Tren Presensi Mingguan</span>
+                                    <CalendarDays className="size-4 text-emerald-600" />
+                                    <span>Sebaran Sesi Jadwal per Hari</span>
                                 </CardTitle>
-                                <DataSourceBadge source="dummy" />
+                                <DataSourceBadge source="real" />
                             </div>
                             <CardDescription>
-                                Persentase kehadiran vs izin/sakit 6 hari
-                                belajar.
+                                Jumlah sesi pelajaran terjadwal Senin sampai
+                                Sabtu.
                             </CardDescription>
                         </CardHeader>
                         <CardContent>
-                            <VerticalBarChart
-                                data={DUMMY_ATTENDANCE_TREND}
-                                valueFormatter={(v) => `${v}%`}
-                            />
+                            <VerticalBarChart data={matrix.schedule_by_day} />
                         </CardContent>
                     </Card>
 
@@ -769,21 +568,20 @@ export function DashboardMatrixView({
                         <CardHeader>
                             <div className="flex items-center justify-between gap-2">
                                 <CardTitle className="flex items-center gap-2 text-base">
-                                    <Wallet className="size-4 text-sky-600" />
-                                    <span>Realisasi SPP 6 Bulan</span>
+                                    <TrendingUp className="size-4 text-sky-600" />
+                                    <span>
+                                        Pendaftar & Konversi PPDB 6 Bulan
+                                    </span>
                                 </CardTitle>
-                                <DataSourceBadge source="dummy" />
+                                <DataSourceBadge source="real" />
                             </div>
                             <CardDescription>
-                                Perbandingan target & realisasi penerimaan (Juta
-                                Rp).
+                                Pendaftar baru dan konversi menjadi murid per
+                                bulan (6 bulan terakhir).
                             </CardDescription>
                         </CardHeader>
                         <CardContent>
-                            <VerticalBarChart
-                                data={DUMMY_SPP_REVENUE}
-                                valueFormatter={(v) => `${v} Jt`}
-                            />
+                            <VerticalBarChart data={matrix.applicant_monthly} />
                         </CardContent>
                     </Card>
 
@@ -792,20 +590,19 @@ export function DashboardMatrixView({
                             <div className="flex items-center justify-between gap-2">
                                 <CardTitle className="flex items-center gap-2 text-base">
                                     <PieChart className="size-4 text-amber-600" />
-                                    <span>Status Tagihan SPP</span>
+                                    <span>Status Seleksi PPDB</span>
                                 </CardTitle>
-                                <DataSourceBadge source="dummy" />
+                                <DataSourceBadge source="real" />
                             </div>
                             <CardDescription>
-                                Rasio pembayaran SPP bulan berjalan.
+                                Distribusi status seleksi calon murid PPDB.
                             </CardDescription>
                         </CardHeader>
                         <CardContent>
                             <DonutChart
-                                segments={DUMMY_SPP_DONUT}
-                                centerLabel="Kelunasan"
-                                centerValue="78%"
-                                valueFormatter={(v) => `${v}%`}
+                                segments={matrix.applicant_status}
+                                centerLabel="Pendaftar"
+                                centerValue={applicantTotal}
                             />
                         </CardContent>
                     </Card>
@@ -817,7 +614,7 @@ export function DashboardMatrixView({
                             <CardTitle className="text-base">
                                 Corong Penerimaan PPDB Tahun Ajaran 2026/2027
                             </CardTitle>
-                            <DataSourceBadge source="dummy" />
+                            <DataSourceBadge source="real" />
                         </div>
                         <CardDescription>
                             Progres konversi calon murid dari pendaftaran hingga
@@ -825,7 +622,7 @@ export function DashboardMatrixView({
                         </CardDescription>
                     </CardHeader>
                     <CardContent>
-                        <HorizontalBarMatrix items={DUMMY_PPDB_FUNNEL} />
+                        <HorizontalBarMatrix items={matrix.ppdb_funnel} />
                     </CardContent>
                 </Card>
             </div>

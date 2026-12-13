@@ -1,6 +1,7 @@
 import { Head, router, useForm, usePage } from '@inertiajs/react';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
+    Download,
     LogIn,
     MoreHorizontal,
     Pencil,
@@ -11,8 +12,10 @@ import {
 import { useState } from 'react';
 import ImpersonationController from '@/actions/App/Http/Controllers/ImpersonationController';
 import UserRoleController from '@/actions/App/Http/Controllers/Master/UserRoleController';
+import { AsyncSelect, fetchOptionList } from '@/components/async-select';
 import { ConfirmDeleteDialog } from '@/components/confirm-delete-dialog';
 import { DataTable, DataTableColumnHeader } from '@/components/data-table';
+import { ExportCsvDialog } from '@/components/export-csv-dialog';
 import InputError from '@/components/input-error';
 import { PageHeader } from '@/components/page-header';
 import { Badge } from '@/components/ui/badge';
@@ -43,8 +46,9 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
+import { useServerTable } from '@/hooks/use-server-table';
 import type { AccessRole, Auth } from '@/types';
-import type { SchoolOption } from '@/types/school';
+import type { SchoolOption, TablePagination, TableState } from '@/types/school';
 
 type ManagedUserItem = {
     id: number;
@@ -80,6 +84,8 @@ type LinkOption = {
 
 type Props = {
     users: ManagedUserItem[];
+    pagination: TablePagination;
+    tableState: TableState;
     roles: RoleOption[];
     schools: SchoolOption[];
     teachers: LinkOption[];
@@ -107,6 +113,8 @@ function roleBadgeClass(role: AccessRole): string {
 
 export default function UsersRolePage({
     users,
+    pagination,
+    tableState,
     roles,
     schools,
     teachers,
@@ -115,7 +123,12 @@ export default function UsersRolePage({
     studentParents,
 }: Props) {
     const { auth } = usePage<{ auth: Auth }>().props;
+    const { isLoading, applyServerTableState } = useServerTable({
+        only: ['users', 'pagination', 'tableState'],
+        filterParams: { role_label: 'role' },
+    });
     const [formOpen, setFormOpen] = useState(false);
+    const [exportOpen, setExportOpen] = useState(false);
     const [editing, setEditing] = useState<ManagedUserItem | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<ManagedUserItem | null>(
         null,
@@ -370,10 +383,20 @@ export default function UsersRolePage({
                     description="Kelola akun pengguna, penetapan role akses (Superadmin, Kepala Madrasah, Guru, Staff / Tendik, Murid, Wali Murid), cakupan unit madrasah, dan penautan profil."
                     badge="Kontrol Akses"
                     actions={
-                        <Button onClick={openCreate}>
-                            <Plus className="size-4" />
-                            <span>Tambah Akun</span>
-                        </Button>
+                        <>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => setExportOpen(true)}
+                            >
+                                <Download className="size-4" />
+                                <span>Export</span>
+                            </Button>
+                            <Button onClick={openCreate}>
+                                <Plus className="size-4" />
+                                <span>Tambah Akun</span>
+                            </Button>
+                        </>
                     }
                 />
 
@@ -381,13 +404,31 @@ export default function UsersRolePage({
                     columns={columns}
                     data={users}
                     searchPlaceholder="Cari nama akun, email, unit madrasah..."
+                    serverPagination={{
+                        page: pagination.current_page,
+                        perPage: pagination.per_page,
+                        total: pagination.total,
+                        lastPage: pagination.last_page,
+                    }}
+                    serverInitialState={{
+                        search: tableState.search ?? undefined,
+                        sort: tableState.sort ?? undefined,
+                        direction: tableState.direction ?? undefined,
+                        filters: {
+                            role_label: tableState.role
+                                ? String(tableState.role)
+                                : undefined,
+                        },
+                    }}
+                    onServerStateChange={applyServerTableState}
+                    isLoading={isLoading}
                     filters={[
                         {
                             columnId: 'role_label',
                             label: 'Role',
                             options: roles.map((r) => ({
                                 label: r.label,
-                                value: r.label,
+                                value: r.value,
                             })),
                         },
                     ]}
@@ -476,29 +517,28 @@ export default function UsersRolePage({
                                     form.data.role !== 'student_parent' && (
                                         <div className="space-y-1.5">
                                             <Label>Unit Madrasah</Label>
-                                            <Select
+                                            <AsyncSelect
                                                 value={form.data.school_id}
-                                                onValueChange={(val) =>
+                                                onChange={(val) =>
                                                     form.setData(
                                                         'school_id',
                                                         val,
                                                     )
                                                 }
-                                            >
-                                                <SelectTrigger className="w-full">
-                                                    <SelectValue placeholder="Pilih madrasah" />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    {schools.map((s) => (
-                                                        <SelectItem
-                                                            key={s.id}
-                                                            value={String(s.id)}
-                                                        >
-                                                            {s.name} ({s.level})
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
+                                                placeholder="Pilih madrasah"
+                                                initialOptions={schools.map(
+                                                    (s) => ({
+                                                        value: String(s.id),
+                                                        label: `${s.level} — ${s.name}`,
+                                                    }),
+                                                )}
+                                                loadOptions={(search) =>
+                                                    fetchOptionList(
+                                                        '/master/options/schools',
+                                                        { search },
+                                                    )
+                                                }
+                                            />
                                             <InputError
                                                 message={form.errors.school_id}
                                             />
@@ -511,34 +551,34 @@ export default function UsersRolePage({
                                         <Label>
                                             Tautkan Profil Guru (Opsional)
                                         </Label>
-                                        <Select
-                                            value={
-                                                form.data.teacher_id || 'NONE'
+                                        <AsyncSelect
+                                            value={form.data.teacher_id}
+                                            onChange={(val) =>
+                                                form.setData('teacher_id', val)
                                             }
-                                            onValueChange={(val) =>
-                                                form.setData(
-                                                    'teacher_id',
-                                                    val === 'NONE' ? '' : val,
+                                            placeholder="Pilih profil guru"
+                                            allowEmpty
+                                            emptyLabel="Tidak ditautkan"
+                                            initialOptions={filteredTeachers.map(
+                                                (t) => ({
+                                                    value: String(t.id),
+                                                    label: t.label,
+                                                }),
+                                            )}
+                                            loadOptions={(search) =>
+                                                fetchOptionList(
+                                                    '/master/options/teachers',
+                                                    {
+                                                        search,
+                                                        unlinked: '1',
+                                                        school_id:
+                                                            form.data
+                                                                .school_id ||
+                                                            undefined,
+                                                    },
                                                 )
                                             }
-                                        >
-                                            <SelectTrigger className="w-full">
-                                                <SelectValue placeholder="Pilih profil guru" />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="NONE">
-                                                    Tidak ditautkan
-                                                </SelectItem>
-                                                {filteredTeachers.map((t) => (
-                                                    <SelectItem
-                                                        key={t.id}
-                                                        value={String(t.id)}
-                                                    >
-                                                        {t.label}
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
+                                        />
                                         <InputError
                                             message={form.errors.teacher_id}
                                         />
@@ -550,34 +590,34 @@ export default function UsersRolePage({
                                         <Label>
                                             Tautkan Biodata Murid (Opsional)
                                         </Label>
-                                        <Select
-                                            value={
-                                                form.data.student_id || 'NONE'
+                                        <AsyncSelect
+                                            value={form.data.student_id}
+                                            onChange={(val) =>
+                                                form.setData('student_id', val)
                                             }
-                                            onValueChange={(val) =>
-                                                form.setData(
-                                                    'student_id',
-                                                    val === 'NONE' ? '' : val,
+                                            placeholder="Pilih murid"
+                                            allowEmpty
+                                            emptyLabel="Tidak ditautkan"
+                                            initialOptions={filteredStudents.map(
+                                                (s) => ({
+                                                    value: String(s.id),
+                                                    label: s.label,
+                                                }),
+                                            )}
+                                            loadOptions={(search) =>
+                                                fetchOptionList(
+                                                    '/master/options/students',
+                                                    {
+                                                        search,
+                                                        unlinked: '1',
+                                                        school_id:
+                                                            form.data
+                                                                .school_id ||
+                                                            undefined,
+                                                    },
                                                 )
                                             }
-                                        >
-                                            <SelectTrigger className="w-full">
-                                                <SelectValue placeholder="Pilih murid" />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="NONE">
-                                                    Tidak ditautkan
-                                                </SelectItem>
-                                                {filteredStudents.map((s) => (
-                                                    <SelectItem
-                                                        key={s.id}
-                                                        value={String(s.id)}
-                                                    >
-                                                        {s.label}
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
+                                        />
                                         <InputError
                                             message={form.errors.student_id}
                                         />
@@ -590,37 +630,37 @@ export default function UsersRolePage({
                                             Tautkan Profil Staff / Tendik
                                             (Opsional)
                                         </Label>
-                                        <Select
-                                            value={
-                                                form.data.staff_member_id ||
-                                                'NONE'
-                                            }
-                                            onValueChange={(val) =>
+                                        <AsyncSelect
+                                            value={form.data.staff_member_id}
+                                            onChange={(val) =>
                                                 form.setData(
                                                     'staff_member_id',
-                                                    val === 'NONE' ? '' : val,
+                                                    val,
                                                 )
                                             }
-                                        >
-                                            <SelectTrigger className="w-full">
-                                                <SelectValue placeholder="Pilih profil staff" />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="NONE">
-                                                    Tidak ditautkan
-                                                </SelectItem>
-                                                {filteredStaffMembers.map(
-                                                    (s) => (
-                                                        <SelectItem
-                                                            key={s.id}
-                                                            value={String(s.id)}
-                                                        >
-                                                            {s.label}
-                                                        </SelectItem>
-                                                    ),
-                                                )}
-                                            </SelectContent>
-                                        </Select>
+                                            placeholder="Pilih profil staff"
+                                            allowEmpty
+                                            emptyLabel="Tidak ditautkan"
+                                            initialOptions={filteredStaffMembers.map(
+                                                (s) => ({
+                                                    value: String(s.id),
+                                                    label: s.label,
+                                                }),
+                                            )}
+                                            loadOptions={(search) =>
+                                                fetchOptionList(
+                                                    '/master/options/staff',
+                                                    {
+                                                        search,
+                                                        unlinked: '1',
+                                                        school_id:
+                                                            form.data
+                                                                .school_id ||
+                                                            undefined,
+                                                    },
+                                                )
+                                            }
+                                        />
                                         <InputError
                                             message={
                                                 form.errors.staff_member_id
@@ -634,37 +674,30 @@ export default function UsersRolePage({
                                         <Label>
                                             Tautkan Profil Wali Murid (Opsional)
                                         </Label>
-                                        <Select
-                                            value={
-                                                form.data.student_parent_id ||
-                                                'NONE'
-                                            }
-                                            onValueChange={(val) =>
+                                        <AsyncSelect
+                                            value={form.data.student_parent_id}
+                                            onChange={(val) =>
                                                 form.setData(
                                                     'student_parent_id',
-                                                    val === 'NONE' ? '' : val,
+                                                    val,
                                                 )
                                             }
-                                        >
-                                            <SelectTrigger className="w-full">
-                                                <SelectValue placeholder="Pilih wali murid" />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="NONE">
-                                                    Tidak ditautkan
-                                                </SelectItem>
-                                                {filteredStudentParents.map(
-                                                    (p) => (
-                                                        <SelectItem
-                                                            key={p.id}
-                                                            value={String(p.id)}
-                                                        >
-                                                            {p.label}
-                                                        </SelectItem>
-                                                    ),
-                                                )}
-                                            </SelectContent>
-                                        </Select>
+                                            placeholder="Pilih wali murid"
+                                            allowEmpty
+                                            emptyLabel="Tidak ditautkan"
+                                            initialOptions={filteredStudentParents.map(
+                                                (p) => ({
+                                                    value: String(p.id),
+                                                    label: p.label,
+                                                }),
+                                            )}
+                                            loadOptions={(search) =>
+                                                fetchOptionList(
+                                                    '/master/options/parents',
+                                                    { search, unlinked: '1' },
+                                                )
+                                            }
+                                        />
                                         <InputError
                                             message={
                                                 form.errors.student_parent_id
@@ -728,6 +761,19 @@ export default function UsersRolePage({
                             { preserveScroll: true },
                         );
                     }}
+                />
+
+                <ExportCsvDialog
+                    open={exportOpen}
+                    onOpenChange={setExportOpen}
+                    type="users"
+                    title="Export Data User (Async Job)"
+                    description="Export data user ke Excel (.xlsx) atau CSV secara asynchronous melalui Laravel Queue Job. Filter yang dipilih akan direkam di riwayat export."
+                    schools={schools.map((s) => ({
+                        id: s.id,
+                        label: `${s.level} — ${s.name}`,
+                    }))}
+                    searchPlaceholder="Cari nama / email user..."
                 />
             </div>
         </>

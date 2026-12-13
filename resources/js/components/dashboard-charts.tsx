@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
+import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
 
 export type DonutSegment = {
@@ -87,7 +88,7 @@ export function DonutChart({
         hoveredIndex !== null ? computedSegments[hoveredIndex] : null;
 
     return (
-        <div className="flex flex-col items-center gap-4 sm:flex-row">
+        <div className="flex flex-col items-center gap-5 sm:flex-row sm:items-start">
             <div className="relative flex size-36 shrink-0 items-center justify-center">
                 <svg
                     viewBox="0 0 112 112"
@@ -148,35 +149,49 @@ export function DonutChart({
                 </div>
             </div>
 
-            <div className="w-full flex-1 space-y-2">
-                {computedSegments.map((seg, idx) => (
-                    <div
-                        key={seg.label}
-                        onMouseEnter={() => setHoveredIndex(idx)}
-                        onMouseLeave={() => setHoveredIndex(null)}
-                        className={cn(
-                            'flex cursor-pointer items-center justify-between rounded-md px-2 py-1 text-xs transition-colors',
-                            hoveredIndex === idx
-                                ? 'bg-muted/80'
-                                : 'hover:bg-muted/40',
-                        )}
-                    >
-                        <span className="flex items-center gap-2">
-                            <span
-                                className="size-2.5 shrink-0 rounded-full"
-                                style={{ backgroundColor: seg.color }}
-                            />
-                            <span className="font-medium">{seg.label}</span>
-                        </span>
-                        <span className="font-mono text-muted-foreground">
-                            <strong className="text-foreground">
-                                {valueFormatter(seg.value)}
-                            </strong>{' '}
-                            ({seg.percent}%)
-                        </span>
-                    </div>
-                ))}
-            </div>
+            <ScrollArea
+                className={cn(
+                    'w-full sm:min-w-0 sm:flex-1',
+                    computedSegments.length > 4 ? 'h-44 sm:h-36' : 'h-auto',
+                )}
+            >
+                <div className="space-y-1 pr-3">
+                    {computedSegments.map((seg, idx) => (
+                        <div
+                            key={seg.label}
+                            onMouseEnter={() => setHoveredIndex(idx)}
+                            onMouseLeave={() => setHoveredIndex(null)}
+                            className={cn(
+                                'flex cursor-pointer items-center gap-3 rounded-md px-2 py-1.5 text-xs transition-colors',
+                                hoveredIndex === idx
+                                    ? 'bg-muted/80'
+                                    : 'hover:bg-muted/40',
+                            )}
+                        >
+                            <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                                <span
+                                    className="size-2.5 shrink-0 rounded-full"
+                                    style={{ backgroundColor: seg.color }}
+                                />
+                                <span
+                                    className="truncate font-medium"
+                                    title={seg.label}
+                                >
+                                    {seg.label}
+                                </span>
+                            </span>
+                            <span className="flex shrink-0 items-baseline gap-2 pl-2 tabular-nums">
+                                <strong className="font-semibold">
+                                    {valueFormatter(seg.value)}
+                                </strong>
+                                <span className="min-w-10 text-right text-muted-foreground">
+                                    ({seg.percent}%)
+                                </span>
+                            </span>
+                        </div>
+                    ))}
+                </div>
+            </ScrollArea>
         </div>
     );
 }
@@ -201,11 +216,11 @@ export function VerticalBarChart({
     return (
         <div className="space-y-3">
             {legendItems.length > 1 && (
-                <div className="flex flex-wrap items-center gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
                     {legendItems.map((series) => (
                         <div
                             key={series.key}
-                            className="flex items-center gap-1.5"
+                            className="flex items-center gap-2"
                         >
                             <span
                                 className="size-2.5 rounded-xs"
@@ -320,18 +335,21 @@ export function HorizontalBarMatrix({
 
                 return (
                     <div key={item.label} className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                            <div className="min-w-0">
-                                <span className="font-medium">
+                        <div className="flex items-start justify-between gap-4 text-xs">
+                            <div className="min-w-0 flex-1">
+                                <span
+                                    className="font-medium"
+                                    title={item.label}
+                                >
                                     {item.label}
                                 </span>
                                 {item.sublabel && (
-                                    <span className="ml-1.5 text-muted-foreground">
+                                    <span className="ml-2 text-muted-foreground">
                                         ({item.sublabel})
                                     </span>
                                 )}
                             </div>
-                            <span className="shrink-0 font-mono font-medium">
+                            <span className="shrink-0 font-mono font-medium whitespace-nowrap tabular-nums">
                                 {item.displayValue}
                             </span>
                         </div>

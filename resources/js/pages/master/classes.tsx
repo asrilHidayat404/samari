@@ -1,6 +1,7 @@
 import { Head, router, useForm } from '@inertiajs/react';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
+    Download,
     MoreHorizontal,
     Pencil,
     Plus,
@@ -11,8 +12,10 @@ import {
 import { useState } from 'react';
 import SchoolClassController from '@/actions/App/Http/Controllers/Master/SchoolClassController';
 import { AssignTeacherDialog } from '@/components/assign-teacher-dialog';
+import { AsyncSelect, fetchOptionList } from '@/components/async-select';
 import { ConfirmDeleteDialog } from '@/components/confirm-delete-dialog';
 import { DataTable, DataTableColumnHeader } from '@/components/data-table';
+import { ExportCsvDialog } from '@/components/export-csv-dialog';
 import InputError from '@/components/input-error';
 import { PageHeader } from '@/components/page-header';
 import { Badge } from '@/components/ui/badge';
@@ -35,29 +38,40 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { usePermission } from '@/hooks/use-permission';
+import { useServerTable } from '@/hooks/use-server-table';
 import { capacityBadgeClass, schoolLevelBadgeClass } from '@/lib/school-badges';
-import type { SchoolClassItem, SchoolOption } from '@/types/school';
+import type {
+    SchoolClassItem,
+    SchoolOption,
+    TablePagination,
+    TableState,
+} from '@/types/school';
 
 type Props = {
     classes: SchoolClassItem[];
+    pagination: TablePagination;
+    tableState: TableState;
     schools: SchoolOption[];
 };
 
-export default function KelasPage({ classes, schools }: Props) {
+export default function KelasPage({
+    classes,
+    pagination,
+    tableState,
+    schools,
+}: Props) {
     const { can } = usePermission();
     const canManage = can('classes.manage');
     const canAssignHomeroom = can('classes.assign_homeroom');
+    const { isLoading, applyServerTableState } = useServerTable({
+        only: ['classes', 'pagination', 'tableState'],
+        filterParams: { school_name: 'school_id' },
+    });
 
     const [formOpen, setFormOpen] = useState(false);
+    const [exportOpen, setExportOpen] = useState(false);
     const [editing, setEditing] = useState<SchoolClassItem | null>(null);
     const [assignTarget, setAssignTarget] = useState<SchoolClassItem | null>(
         null,
@@ -290,15 +304,25 @@ export default function KelasPage({ classes, schools }: Props) {
                     description="Kelola rombongan belajar per unit madrasah (RA, MI, MTs, MA) dan penugasan Wali Kelas dari data guru."
                     badge="Data Master"
                     actions={
-                        canManage ? (
+                        <>
                             <Button
-                                onClick={openCreate}
-                                disabled={schools.length === 0}
+                                type="button"
+                                variant="outline"
+                                onClick={() => setExportOpen(true)}
                             >
-                                <Plus className="size-4" />
-                                <span>Tambah Kelas</span>
+                                <Download className="size-4" />
+                                <span>Export</span>
                             </Button>
-                        ) : undefined
+                            {canManage && (
+                                <Button
+                                    onClick={openCreate}
+                                    disabled={schools.length === 0}
+                                >
+                                    <Plus className="size-4" />
+                                    <span>Tambah Kelas</span>
+                                </Button>
+                            )}
+                        </>
                     }
                 />
 
@@ -306,13 +330,31 @@ export default function KelasPage({ classes, schools }: Props) {
                     columns={columns}
                     data={classes}
                     searchPlaceholder="Cari kode, nama kelas, madrasah, wali kelas..."
+                    serverPagination={{
+                        page: pagination.current_page,
+                        perPage: pagination.per_page,
+                        total: pagination.total,
+                        lastPage: pagination.last_page,
+                    }}
+                    serverInitialState={{
+                        search: tableState.search ?? undefined,
+                        sort: tableState.sort ?? undefined,
+                        direction: tableState.direction ?? undefined,
+                        filters: {
+                            school_name: tableState.school_id
+                                ? String(tableState.school_id)
+                                : undefined,
+                        },
+                    }}
+                    onServerStateChange={applyServerTableState}
+                    isLoading={isLoading}
                     filters={[
                         {
                             columnId: 'school_name',
                             label: 'Madrasah',
                             options: schools.map((s) => ({
                                 label: s.name,
-                                value: s.name,
+                                value: String(s.id),
                             })),
                         },
                     ]}
@@ -336,26 +378,23 @@ export default function KelasPage({ classes, schools }: Props) {
                             <div className="grid gap-4 sm:grid-cols-2">
                                 <div className="space-y-1.5 sm:col-span-2">
                                     <Label>Madrasah</Label>
-                                    <Select
+                                    <AsyncSelect
                                         value={form.data.school_id}
-                                        onValueChange={(val) =>
+                                        onChange={(val) =>
                                             form.setData('school_id', val)
                                         }
-                                    >
-                                        <SelectTrigger className="w-full">
-                                            <SelectValue placeholder="Pilih madrasah" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {schools.map((s) => (
-                                                <SelectItem
-                                                    key={s.id}
-                                                    value={String(s.id)}
-                                                >
-                                                    {s.level} — {s.name}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
+                                        placeholder="Pilih madrasah"
+                                        initialOptions={schools.map((s) => ({
+                                            value: String(s.id),
+                                            label: `${s.level} — ${s.name}`,
+                                        }))}
+                                        loadOptions={(search) =>
+                                            fetchOptionList(
+                                                '/master/options/schools',
+                                                { search },
+                                            )
+                                        }
+                                    />
                                     <InputError
                                         message={form.errors.school_id}
                                     />
@@ -494,6 +533,20 @@ export default function KelasPage({ classes, schools }: Props) {
                             { preserveScroll: true },
                         );
                     }}
+                />
+
+                <ExportCsvDialog
+                    open={exportOpen}
+                    onOpenChange={setExportOpen}
+                    type="classes"
+                    title="Export Data Kelas (Async Job)"
+                    description="Export data kelas ke Excel (.xlsx) atau CSV secara asynchronous melalui Laravel Queue Job. Filter yang dipilih akan direkam di riwayat export."
+                    yearLabel="Tahun Ajaran"
+                    schools={schools.map((s) => ({
+                        id: s.id,
+                        label: `${s.level} — ${s.name}`,
+                    }))}
+                    searchPlaceholder="Cari kode / nama kelas..."
                 />
             </div>
         </>

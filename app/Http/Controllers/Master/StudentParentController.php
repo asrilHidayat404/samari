@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Master;
 
+use App\Http\Controllers\Concerns\PaginatesIndexTable;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Master\StudentParentRequest;
 use App\Models\Student;
@@ -17,6 +18,8 @@ use Inertia\Response;
 
 class StudentParentController extends Controller
 {
+    use PaginatesIndexTable;
+
     public function __construct(private readonly AuthorizationService $auth) {}
 
     public function index(Request $request): Response
@@ -27,46 +30,60 @@ class StudentParentController extends Controller
         $user = $request->user();
         $scopedSchoolId = $this->auth->resolvedSchoolId($user);
 
-        $studentParents = StudentParent::query()
+        $search = $this->tableSearch($request);
+        $sort = (string) $request->query('sort', '');
+        $direction = $this->tableDirection($request);
+
+        $paginator = StudentParent::query()
             ->when(
                 $scopedSchoolId !== null,
                 fn ($q) => $q->whereHas('students', fn ($sq) => $sq->where('school_id', $scopedSchoolId))
                     ->orWhereDoesntHave('students'),
             )
+            ->when($search !== '', fn ($q) => $q->where(function ($w) use ($search): void {
+                $w->where('nik', 'like', "%{$search}%")
+                    ->orWhere('name', 'like', "%{$search}%")
+                    ->orWhere('occupation', 'like', "%{$search}%")
+                    ->orWhere('phone', 'like', "%{$search}%")
+                    ->orWhere('email', 'like', "%{$search}%")
+                    ->orWhereHas('students', fn ($s) => $s->where('name', 'like', "%{$search}%")->orWhere('nis', 'like', "%{$search}%"));
+            }))
+            ->when($sort === 'name', fn ($q) => $q->orderBy('name', $direction), fn ($q) => $q->latest('id'))
             ->with(['students.school:id,name', 'students.schoolClass:id,name'])
-            ->latest('id')
-            ->get()
-            ->map(function (StudentParent $parent): array {
-                $studentLinks = $parent->students
-                    ->map(fn (Student $student): array => [
-                        'student_id' => $student->id,
-                        'nis' => $student->nis,
-                        'name' => $student->name,
-                        'school_name' => $student->school->name ?? '-',
-                        'class_name' => $student->schoolClass->name ?? 'Belum ditempatkan',
-                        'relationship' => (string) ($student->pivot?->getAttribute('relationship') ?? 'Ayah'),
-                        'is_primary' => (bool) ($student->pivot?->getAttribute('is_primary') ?? false),
-                    ])
-                    ->values()
-                    ->all();
+            ->paginate($this->tablePerPage($request));
 
-                return [
-                    'id' => $parent->id,
-                    'nik' => $parent->nik,
-                    'name' => $parent->name,
-                    'gender' => $parent->gender,
-                    'occupation' => $parent->occupation,
-                    'phone' => $parent->phone,
-                    'email' => $parent->email,
-                    'address' => $parent->address,
-                    'student_links' => $studentLinks,
-                ];
-            });
+        $studentParents = $paginator->through(function (StudentParent $parent): array {
+            $studentLinks = $parent->students
+                ->map(fn (Student $student): array => [
+                    'student_id' => $student->id,
+                    'nis' => $student->nis,
+                    'name' => $student->name,
+                    'school_name' => $student->school->name ?? '-',
+                    'class_name' => $student->schoolClass->name ?? 'Belum ditempatkan',
+                    'relationship' => (string) ($student->pivot?->getAttribute('relationship') ?? 'Ayah'),
+                    'is_primary' => (bool) ($student->pivot?->getAttribute('is_primary') ?? false),
+                ])
+                ->values()
+                ->all();
+
+            return [
+                'id' => $parent->id,
+                'nik' => $parent->nik,
+                'name' => $parent->name,
+                'gender' => $parent->gender,
+                'occupation' => $parent->occupation,
+                'phone' => $parent->phone,
+                'email' => $parent->email,
+                'address' => $parent->address,
+                'student_links' => $studentLinks,
+            ];
+        })->items();
 
         $students = Student::query()
             ->when($scopedSchoolId !== null, fn ($q) => $q->where('school_id', $scopedSchoolId))
             ->with(['school:id,name', 'schoolClass:id,name'])
             ->orderBy('name')
+            ->limit(250)
             ->get()
             ->map(fn (Student $student): array => [
                 'id' => $student->id,
@@ -78,6 +95,8 @@ class StudentParentController extends Controller
 
         return Inertia::render('master/student-parents', [
             'studentParents' => $studentParents,
+            'pagination' => $this->tablePagination($paginator),
+            'tableState' => $this->tableState($request),
             'students' => $students,
         ]);
     }

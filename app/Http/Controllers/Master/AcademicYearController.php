@@ -3,10 +3,12 @@
 namespace App\Http\Controllers\Master;
 
 use App\Enums\Permission;
+use App\Http\Controllers\Concerns\PaginatesIndexTable;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Master\AcademicYearRequest;
 use App\Models\AcademicYear;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
@@ -14,28 +16,44 @@ use Inertia\Response;
 
 class AcademicYearController extends Controller
 {
-    public function index(): Response
+    use PaginatesIndexTable;
+
+    public function index(Request $request): Response
     {
         Gate::authorize(Permission::ACADEMIC_YEARS_MANAGE->value);
 
-        $academicYears = AcademicYear::query()
+        $search = $this->tableSearch($request);
+        $statusFilter = (string) $request->query('status', '');
+        $sort = (string) $request->query('sort', '');
+        $direction = $this->tableDirection($request);
+
+        $paginator = AcademicYear::query()
+            ->when($statusFilter !== '', fn ($q) => $q->where('status', $statusFilter))
+            ->when($search !== '', fn ($q) => $q->where(function ($w) use ($search): void {
+                $w->where('code', 'like', "%{$search}%")
+                    ->orWhere('name', 'like', "%{$search}%")
+                    ->orWhere('curriculum', 'like', "%{$search}%");
+            }))
+            ->when(in_array($sort, ['code', 'name'], true), fn ($q) => $q->orderBy($sort, $direction), fn ($q) => $q->orderByDesc('start_date'))
             ->withCount('admissionPeriods')
-            ->orderByDesc('start_date')
-            ->get()
-            ->map(fn (AcademicYear $year): array => [
-                'id' => $year->id,
-                'code' => $year->code,
-                'name' => $year->name,
-                'semester' => $year->semester,
-                'start_date' => $year->start_date->format('Y-m-d'),
-                'end_date' => $year->end_date->format('Y-m-d'),
-                'curriculum' => $year->curriculum,
-                'status' => $year->status,
-                'admission_periods_count' => $year->admission_periods_count,
-            ]);
+            ->paginate($this->tablePerPage($request));
+
+        $academicYears = $paginator->through(fn (AcademicYear $year): array => [
+            'id' => $year->id,
+            'code' => $year->code,
+            'name' => $year->name,
+            'semester' => $year->semester,
+            'start_date' => $year->start_date->format('Y-m-d'),
+            'end_date' => $year->end_date->format('Y-m-d'),
+            'curriculum' => $year->curriculum,
+            'status' => $year->status,
+            'admission_periods_count' => $year->admission_periods_count,
+        ])->items();
 
         return Inertia::render('master/academic-years', [
             'academicYears' => $academicYears,
+            'pagination' => $this->tablePagination($paginator),
+            'tableState' => $this->tableState($request, ['status']),
         ]);
     }
 
